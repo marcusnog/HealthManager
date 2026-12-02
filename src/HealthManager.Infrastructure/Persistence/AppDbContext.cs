@@ -77,6 +77,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ITenant
         modelBuilder.Entity<ClinicalCatalogItem>().Property(x => x.Revision).IsConcurrencyToken();
         modelBuilder.Entity<ClinicalRecord>().Property(x => x.UpdatedAt).IsConcurrencyToken();
         modelBuilder.Entity<Receivable>().Property(x => x.ReceivedAmount).IsConcurrencyToken();
+        modelBuilder.Entity<Receivable>().Property(x => x.Revision).IsConcurrencyToken();
         modelBuilder.Entity<Receivable>().Property(x => x.OriginalAmount).IsConcurrencyToken();
         modelBuilder.Entity<Receivable>().Property(x => x.Status).IsConcurrencyToken();
         modelBuilder.Entity<Payment>().Property(x => x.DeletedAt).IsConcurrencyToken();
@@ -343,6 +344,7 @@ modelBuilder.Entity<PackageItem>().HasOne(x => x.Package).WithMany(x => x.Items)
             }
             else if (entry.State == EntityState.Modified)
             {
+                if (entry.Entity is Receivable receivable) receivable.Revision++;
                 entry.Entity.UpdatedAt = now;
             }
         }

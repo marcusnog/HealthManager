@@ -138,6 +138,75 @@ public sealed class DeletionEndpointsTests
         });
     }
 
+    [Fact]
+    public async Task ReceivableDeletion_RequiresAdminPasswordAndPreservesAudit()
+    {
+        await using var factory = new ApiTestFactory();
+        using var client = await factory.CreateAuthenticatedClientAsync("admin@clinicaaurora.com", "ChangeMe123!");
+        var paymentId = await SeedPayment(factory);
+        (await client.PostAsJsonAsync($"/financial/receivables/{ReceivableId}/delete", new { adminPassword = "wrong" })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await client.PostAsJsonAsync($"/financial/receivables/{ReceivableId}/delete", new { adminPassword = "ChangeMe123!" })).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        await factory.WithDbContextAsync(async db =>
+        {
+            (await db.Receivables.IgnoreQueryFilters().SingleAsync(x => x.Id == ReceivableId)).DeletedAt.Should().NotBeNull();
+            (await db.Payments.IgnoreQueryFilters().SingleAsync(x => x.Id == paymentId)).DeletedAt.Should().NotBeNull();
+            (await db.AuditLogs.CountAsync(x => x.Action == "receivable.deleted" && x.EntityId == ReceivableId)).Should().Be(1);
+        });
+    }
+
+    [Fact]
+    public async Task ReceivableDeletion_LimitsPasswordAttemptsPerClinic()
+    {
+        await using var factory = new ApiTestFactory();
+        using var client = await factory.CreateAuthenticatedClientAsync("admin@clinicaaurora.com", "ChangeMe123!");
+        for (var i = 0; i < 5; i++)
+            (await client.PostAsJsonAsync($"/financial/receivables/{ReceivableId}/delete", new { adminPassword = "wrong" })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await client.PostAsJsonAsync($"/financial/receivables/{ReceivableId}/delete", new { adminPassword = "ChangeMe123!" })).StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
+    }
+
+    [Theory]
+    [InlineData("professional")]
+    [InlineData("owner")]
+    [InlineData("intent")]
+    public async Task ReceivableDeletion_RejectsSettledPaymentsAndActiveCharges(string protection)
+    {
+        await using var factory = new ApiTestFactory();
+        using var client = await factory.CreateAuthenticatedClientAsync("admin@clinicaaurora.com", "ChangeMe123!");
+        var paymentId = await SeedPayment(factory);
+        await factory.WithDbContextAsync(async db =>
+        {
+            var payment = await db.Payments.SingleAsync(x => x.Id == paymentId);
+            if (protection == "professional") payment.ProfessionalPaidAt = DateTimeOffset.UtcNow;
+            if (protection == "owner") payment.OwnerSettledAt = DateTimeOffset.UtcNow;
+            if (protection == "intent") db.PaymentIntents.Add(new PaymentIntent { ClinicId = payment.ClinicId, ReceivableId = ReceivableId, IdempotencyKey = Guid.NewGuid().ToString(), Status = PaymentIntentStatus.Created });
+            await db.SaveChangesAsync();
+        });
+        (await client.PostAsJsonAsync($"/financial/receivables/{ReceivableId}/delete", new { adminPassword = "ChangeMe123!" })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        await factory.WithDbContextAsync(async db => (await db.Receivables.IgnoreQueryFilters().SingleAsync(x => x.Id == ReceivableId)).DeletedAt.Should().BeNull());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ReceivableDeletion_ConflictsWithConcurrentIntentCreation(bool deletionFirst)
+    {
+        await using var factory = new ApiTestFactory();
+        await factory.WithDbContextAsync(async stale =>
+        {
+            var old = await stale.Receivables.SingleAsync(x => x.Id == ReceivableId);
+            await factory.WithDbContextAsync(async current =>
+            {
+                var fresh = await current.Receivables.SingleAsync(x => x.Id == ReceivableId);
+                if (deletionFirst) fresh.DeletedAt = DateTimeOffset.UtcNow;
+                else fresh.Revision++;
+                await current.SaveChangesAsync();
+            });
+            if (deletionFirst) old.Revision++;
+            else old.DeletedAt = DateTimeOffset.UtcNow;
+            await ((Func<Task>)(() => stale.SaveChangesAsync())).Should().ThrowAsync<DbUpdateConcurrencyException>();
+        });
+    }
+
     private static async Task<Guid> SeedPayment(ApiTestFactory factory, int remaining = 0, bool cancelled = false)
     {
         var id = Guid.NewGuid();

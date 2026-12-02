@@ -10,6 +10,45 @@
     }
   ],
   "paths": {
+    "/financial/receivables/{id}/delete": {
+      "post": {
+        "operationId": "ReceivablesDelete",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteReceivableRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "429": {
+            "description": "Muitas tentativas de confirmação"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
       "/patients/{patientId}/care/{source}": {
         "get": {
           "tags": [
@@ -4020,6 +4059,17 @@
   },
   "components": {
       "schemas": {
+      "DeleteReceivableRequest": {
+        "type": "object",
+        "required": [
+          "adminPassword"
+        ],
+        "properties": {
+          "adminPassword": {
+            "type": "string"
+          }
+        }
+      },
         "EvidenceRequest": {
           "type": "object",
           "properties": {

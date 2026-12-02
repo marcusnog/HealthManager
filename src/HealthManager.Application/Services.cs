@@ -1446,6 +1446,26 @@ public sealed class FinancialService(
         return new PaymentResponse(payment.Id, payment.ReceivableId, payment.Amount, payment.PaymentMethod, payment.PaidAt, payment.Status, DestinationBank: payment.DestinationBank, FundsRecipient: payment.FundsRecipient, ClinicRevenueAmount: payment.ClinicRevenueAmount, ProfessionalPayableAmount: payment.ProfessionalPayableAmount);
     }
 
+    public async Task DeleteReceivableAsync(Guid id, string adminPassword, IPasswordHasher passwordHasher, CancellationToken cancellationToken)
+    {
+        var clinicId = TenantGuard.RequireClinicId(tenantProvider);
+        var admins = await dbContext.Users.Where(x => x.ClinicId == clinicId && x.Role == UserRole.Admin && x.IsActive && x.DeletedAt == null).ToListAsync(cancellationToken);
+        var admin = string.IsNullOrEmpty(adminPassword) ? null : admins.FirstOrDefault(x => passwordHasher.Verify(adminPassword, x.PasswordHash));
+        if (admin == null) throw new InvalidOperationException("Senha de administrador inválida.");
+        var receivable = await dbContext.Receivables.FirstOrDefaultAsync(x => x.Id == id && x.ClinicId == clinicId && x.DeletedAt == null, cancellationToken)
+            ?? throw new KeyNotFoundException("Conta a receber não encontrada.");
+        var payments = await dbContext.Payments.Where(x => x.ClinicId == clinicId && x.ReceivableId == id && x.DeletedAt == null).ToListAsync(cancellationToken);
+        if (payments.Any(x => x.ProfessionalPaidAt != null || x.OwnerSettledAt != null))
+            throw new InvalidOperationException("Não é possível excluir uma conta com repasse ou acerto realizado.");
+        if (await dbContext.PaymentIntents.AnyAsync(x => x.ClinicId == clinicId && x.ReceivableId == id && (x.Status == PaymentIntentStatus.Created || x.Status == PaymentIntentStatus.Processing), cancellationToken))
+            throw new InvalidOperationException("Não é possível excluir uma conta com cobrança ativa.");
+        var now = DateTimeOffset.UtcNow;
+        receivable.DeletedAt = receivable.UpdatedAt = now;
+        foreach (var payment in payments) payment.DeletedAt = payment.UpdatedAt = now;
+        dbContext.AuditLogs.Add(new AuditLog { ClinicId = clinicId, UserId = tenantProvider.UserId, Action = "receivable.deleted", EntityName = nameof(Receivable), EntityId = id, PayloadJson = JsonSerializer.Serialize(new { approverId = admin.Id, receivable.OriginalAmount, receivable.ReceivedAmount, paymentIds = payments.Select(x => x.Id).ToArray() }) });
+        await dbContext.SaveChangesAsync(cancellationToken);
+    }
+
     public async Task DeletePaymentAsync(Guid paymentId, CancellationToken cancellationToken)
     {
         var clinicId = TenantGuard.RequireClinicId(tenantProvider);
@@ -1982,7 +2002,7 @@ public sealed class PaymentIntentService(IApplicationDbContext dbContext, ITenan
     {
         var clinicId = TenantGuard.RequireClinicId(tenantProvider);
 
-        var receivable = await dbContext.Receivables.AsNoTracking()
+        var receivable = await dbContext.Receivables
             .FirstOrDefaultAsync(x => x.Id == request.ReceivableId && x.ClinicId == clinicId, cancellationToken)
             ?? throw new KeyNotFoundException("Recebivel nao encontrado.");
 
@@ -2006,6 +2026,7 @@ public sealed class PaymentIntentService(IApplicationDbContext dbContext, ITenan
             IdempotencyKey = request.IdempotencyKey
         };
 
+        receivable.Revision++;
         dbContext.PaymentIntents.Add(intent);
         await dbContext.SaveChangesAsync(cancellationToken);
 

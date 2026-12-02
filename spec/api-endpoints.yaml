@@ -57,6 +57,7 @@ Financial:
   # FinanceSummaryView, FinanceSettlements — permissions carried as JWT 'permission' claims.
   # View policies accept view or manage permission; Manage policies require manage only.
   # Admin: all. Secretary: categories+receivables manage, payables view, summary view. Doctor: receivables/summary view.
+  POST /financial/receivables/{id}/delete: "{ adminPassword } -> 204 (soft delete receivable and payments, audit; reject settled payments or active checkout; 429 after five attempts per clinic per 15 minutes per API instance) [FinanceReceivablesManage]"
   GET /financial/receivables: "?page,pageSize,status,dateFrom,dateTo,patientName -> PagedResult<ReceivableResponse> (includes linked appointment date, type, status and doctor) [FinanceReceivablesView]"
   GET /financial/payments: "?page,pageSize,receivableId,dateFrom,dateTo,destinationBank -> PagedResult<PaymentResponse> [FinanceReceivablesView]"
   POST /financial/payments: "{ receivableId, amount, paymentMethod, paidAt?, destinationBank?, fundsRecipient?, notes? } -> 201 PaymentResponse [FinanceReceivablesManage]"

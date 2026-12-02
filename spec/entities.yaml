@@ -119,6 +119,7 @@
 - Receivable:
   id: Guid (auto)
   clinicId: Guid
+  revision: int (optimistic concurrency token)
   appointmentId: Guid? (FK Appointment, nullable for manual receivable)
   patientId: Guid? (FK Patient; patient associated with a manual payment, same clinic)
   originalAmount: decimal (optimistic concurrency token)

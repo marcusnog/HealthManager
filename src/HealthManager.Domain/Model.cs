@@ -187,6 +187,7 @@ public sealed class Appointment : TenantEntity
 
 public sealed class Receivable : TenantEntity
 {
+    public int Revision { get; set; }
     public Guid? PatientId { get; set; }
     public Patient? Patient { get; set; }
     public Guid? AppointmentId { get; set; }

@@ -1,6 +1,7 @@
 using HealthManager.Application;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace HealthManager.Api.Controllers;
 
@@ -8,12 +9,22 @@ namespace HealthManager.Api.Controllers;
 [Route("financial")]
 public sealed class FinancialController(
     FinancialService financialService,
-    ExpenseService expenseService) : ControllerBase
+    ExpenseService expenseService,
+    IPasswordHasher passwordHasher) : ControllerBase
 {
     [HttpGet("receivables")]
     [Authorize(Policy = "FinanceReceivablesView")]
     public async Task<ActionResult<PagedResult<ReceivableResponse>>> ListReceivables([FromQuery] FinancialQuery query, CancellationToken cancellationToken)
         => Ok(await financialService.ListReceivablesAsync(query, cancellationToken));
+
+    [HttpPost("receivables/{id:guid}/delete")]
+    [Authorize(Policy = "FinanceReceivablesManage")]
+    [EnableRateLimiting("receivable-delete")]
+    public async Task<IActionResult> DeleteReceivable(Guid id, [FromBody] DeleteReceivableRequest request, CancellationToken cancellationToken)
+    {
+        await financialService.DeleteReceivableAsync(id, request.AdminPassword, passwordHasher, cancellationToken);
+        return NoContent();
+    }
 
     [HttpGet("payments")]
     [Authorize(Policy = "FinanceReceivablesView")]
@@ -91,3 +102,5 @@ public sealed class FinancialController(
         => Ok(await financialService.SettleOwnerAsync(request, cancellationToken));
 }
 
+
+public sealed record DeleteReceivableRequest(string AdminPassword);
