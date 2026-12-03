@@ -44,13 +44,8 @@ public class PatientCareEndpointsTests
         (await Save(paid.Id, visit)).EnsureSuccessStatusCode();
         (await Save(paid.Id, visit)).StatusCode.Should().Be(HttpStatusCode.Conflict);
         (await client.GetFromJsonAsync<CareWorkspace>(path))!.Records.Single().Links["consulta"].Should().Be(visit);
-        var report = await client.GetFromJsonAsync<ReportResult>("/reports/novos-agendamentos?from=2026-11-06&to=2026-11-06");
-        report!.Rows.First().Metrics.Select(m => m.Value).Should().Equal(1m, 60m);
-        report.Rows.Should().HaveCount(2);
-        report.Rows[1].Label.Should().NotStartWith("Referência importada:");
         await factory.WithDbContextAsync(async db => {
             var original = await db.Receivables.SingleAsync(x => x.Id == bill.Id);
-            report.Rows[1].DoctorName.Should().Be(await db.Appointments.Where(x => x.Id == visit).Select(x => x.Doctor!.Name).SingleAsync());
             original.AppointmentId.Should().BeNull();
             original.ReceivedAmount.Should().Be(60);
             original.OriginalAmount.Should().Be(60);
@@ -94,7 +89,7 @@ public class PatientCareEndpointsTests
         async Task<decimal?[]> Metrics(string report, string end = "2026-10-31")
         {
             var result = await client.GetFromJsonAsync<ReportResult>($"/reports/{report}?from=2026-10-01&to={end}");
-            return (report == "novos-agendamentos" ? result!.Rows.Take(1) : result!.Rows).SelectMany(x => x.Metrics.Select(m => m.Value)).ToArray();
+            return result!.Rows.SelectMany(x => x.Metrics.Select(m => m.Value)).ToArray();
         }
         await Save("reservas", [], new() { ["pagamento"] = payment });
         await Save("espera", []);
@@ -116,7 +111,6 @@ public class PatientCareEndpointsTests
         await Save("etapas", new() { ["protocolo"] = "A" }, new() { ["aplicacao"] = application });
         await Save("interrupcoes", new() { ["protocolo"] = "B" });
         await Save("insumos", new() { ["insumo"] = "Material", ["quantidade"] = "1,25", ["unidade"] = "mL" }, new() { ["aplicacao"] = application });
-        (await Metrics("novos-agendamentos")).Should().Equal(1m, 40m);
         (await Metrics("demanda")).Should().Equal(1m);
         (await Metrics("pontualidade")).Should().Equal(12m, 10m);
         (await Metrics("conversao-consulta")).Last().Should().Be(100m);

@@ -19,8 +19,6 @@ internal static class SourceReportCalculations
         var deliveries = lines.Where(x => InPeriod(x.Day("entrega")));
         switch (id)
         {
-            case "novos-agendamentos":
-                return Total(period, new("Pacientes", Patients(period)), new("Reservas pagas", period.Sum(x => x.Number("valor")), "brl"));
             case "demanda":
                 var waiting = lines.Where(x => x.Day("saida") is not DateOnly exit || exit > to);
                 return Total(lines, new ReportMetric("Pacientes aguardando", Patients(waiting)));

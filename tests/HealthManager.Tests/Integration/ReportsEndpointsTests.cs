@@ -47,13 +47,8 @@ public sealed class ReportsEndpointsTests
         foreach (var report in directory.Reports)
             (await admin.GetAsync($"/reports/{report.Id}{Period}")).EnsureSuccessStatusCode();
 
-        async Task<ReportRow> Row(string id) { var rows = (await admin.GetFromJsonAsync<ReportResult>($"/reports/{id}{Period}"))!.Rows; return id == "novos-agendamentos" ? rows.First() : rows.Single(); }
+        async Task<ReportRow> Row(string id) { var rows = (await admin.GetFromJsonAsync<ReportResult>($"/reports/{id}{Period}"))!.Rows; return rows.Single(); }
         (await Row("pontualidade")).Metrics.Select(m => m.Value).Should().Equal(15m, 10m);
-        (await Row("novos-agendamentos")).Metrics.Select(m => m.Value).Should().Equal(1m, 120.50m);
-        var details = (await admin.GetFromJsonAsync<ReportResult>("/reports/novos-agendamentos" + Period))!.Rows;
-        details.Should().HaveCount(2);
-        details[1].DoctorName.Should().Be("Dra. Ana");
-        details[1].Label.Should().Contain("p1").And.Contain("01/10/2026");
         (await Row("margem-modalidade")).Metrics.Select(m => m.Value).Should().Equal(300m, 75m, 225m, 75m);
         (await Row("margem-injetavel")).Metrics.Last().Value.Should().BeNull();
         (await Row("receita-futura")).Metrics.Single().Value.Should().Be(150m);
@@ -70,7 +65,6 @@ public sealed class ReportsEndpointsTests
                 Date = new(2026, 10, 2), ValuesJson = """{"paciente":"outro","valor":"1000"}""" });
             await db.SaveChangesAsync();
         });
-        (await Row("novos-agendamentos")).Metrics.Select(m => m.Value).Should().Equal(1m, 70m);
         var page = await admin.GetFromJsonAsync<SourcePage>("/reports/sources/reservas" + Period);
         page!.Csv.Should().Contain("70").And.NotContain("1000");
     }
@@ -82,13 +76,30 @@ public sealed class ReportsEndpointsTests
         using var admin = await factory.CreateAuthenticatedClientAsync("admin@clinicaaurora.com", "ChangeMe123!");
         var patientId = Guid.Parse("dddddddd-dddd-dddd-dddd-dddddddddddd");
         string name = "";
-        await factory.WithDbContextAsync(async db => name = (await db.Patients.SingleAsync(x => x.Id == patientId)).Name);
+        await factory.WithDbContextAsync(async db => {
+            name = (await db.Patients.SingleAsync(x => x.Id == patientId)).Name;
+            var source = await db.Appointments.SingleAsync(x => x.PatientId == patientId);
+            var start = new DateTimeOffset(2026, 11, 15, 12, 0, 0, TimeSpan.Zero);
+            var visits = Enumerable.Range(0, 4).Select(i => new Appointment { ClinicId = source.ClinicId, PatientId = patientId,
+                DoctorId = source.DoctorId, AppointmentTypeId = source.AppointmentTypeId, StartAt = start.AddDays(i), EndAt = start.AddDays(i).AddHours(1) }).ToArray();
+            db.Appointments.AddRange(visits);
+            await db.SaveChangesAsync();
+            var first = new DateTimeOffset(2026, 10, 1, 3, 0, 0, TimeSpan.Zero);
+            visits[0].CreatedAt = first;
+            visits[1].CreatedAt = first.AddMonths(1).AddSeconds(-1);
+            visits[2].CreatedAt = first.AddSeconds(-1);
+            visits[3].CreatedAt = first.AddMonths(1);
+            source.CreatedAt = first.AddYears(-1);
+            await db.SaveChangesAsync();
+        });
         var csv = $"referencia;data;paciente;valor\nsinal;2026-10-01;{patientId};60";
         (await admin.PostAsJsonAsync("/reports/sources/reservas/import", new ReportCsv(csv))).EnsureSuccessStatusCode();
         var report = (await admin.GetFromJsonAsync<ReportResult>("/reports/novos-agendamentos" + Period))!;
-        report.Rows.Should().HaveCount(2);
-        report.Rows[1].Label.Should().Contain(name).And.Contain("01/10/2026");
-        report.Rows[1].Metrics.Last().Value.Should().Be(60);
+        report.Rows.Should().HaveCount(3);
+        report.Rows[0].Metrics.Single().Value.Should().Be(2);
+        report.Rows[1].Label.Should().Contain(name).And.Contain("31/10/2026");
+        report.Rows[2].Label.Should().Contain("01/10/2026");
+        report.Rows[1].Metrics.Last().Value.Should().Be(1);
     }
 
     [Fact]
