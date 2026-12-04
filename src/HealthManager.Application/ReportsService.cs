@@ -37,6 +37,20 @@ public sealed class ReportsService(IApplicationDbContext db, ITenantProvider ten
         var zone = await Zone(clinic, ct);
         var start = ReportDates.Utc(from, TimeOnly.MinValue, zone);
         var end = ReportDates.Utc(to.AddDays(1), TimeOnly.MinValue, zone);
+        if (id == "sinais-reserva-60")
+        {
+            var payments = await db.PatientCareRecords.AsNoTracking()
+                .Where(x => x.ClinicId == clinic && x.Source == "reservas" && x.AppointmentId != null &&
+                    x.Payment!.ClinicId == clinic && x.Payment.Status == PaymentStatus.Paid && x.Payment.Amount == 60m &&
+                    x.Payment.PaidAt >= start && x.Payment.PaidAt < end)
+                .Select(x => new { x.Payment!.Id, x.Payment.PaidAt, x.Payment.Amount, x.Patient!.Name, x.Patient.MedicalRecordNumber })
+                .Distinct().OrderByDescending(x => x.PaidAt).ThenBy(x => x.Id).ToListAsync(ct);
+            if (payments.Count == 0) return new([]);
+            List<ReportRow> rows = [new("Total", [new("Sinais recebidos", payments.Count), new("Base de comissão", payments.Sum(x => x.Amount), "brl")])];
+            rows.AddRange(payments.Select(x => new ReportRow($"{x.Name} · {x.MedicalRecordNumber} · {TimeZoneInfo.ConvertTime(x.PaidAt, zone):dd/MM/yyyy}",
+                [new("Sinais recebidos", 1), new("Base de comissão", x.Amount, "brl")])));
+            return new(rows);
+        }
         if (id == "novos-agendamentos")
         {
             var created = await db.Appointments.AsNoTracking()

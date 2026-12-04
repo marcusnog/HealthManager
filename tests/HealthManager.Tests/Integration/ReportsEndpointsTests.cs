@@ -23,8 +23,8 @@ public sealed class ReportsEndpointsTests
         (await admin.GetAsync("/reports/carteira?from=2024-01-01&to=2026-01-01")).StatusCode.Should().Be(HttpStatusCode.BadRequest);
 
         var directory = (await admin.GetFromJsonAsync<ReportDirectory>("/reports"))!;
-        directory.Reports.Select(r => r.Id).Distinct().Should().HaveCount(42);
-        directory.Reports.GroupBy(x => x.Group).Select(g => g.Count()).Should().BeEquivalentTo([15, 13, 14]);
+        directory.Reports.Select(r => r.Id).Distinct().Should().HaveCount(43);
+        directory.Reports.GroupBy(x => x.Group).Select(g => g.Count()).Should().BeEquivalentTo([16, 13, 14]);
 
         var records = new Dictionary<string, string> {
             ["reservas"] = "p1;120,50;Dra. Ana",
@@ -92,9 +92,23 @@ public sealed class ReportsEndpointsTests
             source.CreatedAt = first.AddYears(-1);
             await db.SaveChangesAsync();
         });
+        await factory.WithDbContextAsync(async db => {
+            var visit = await db.Appointments.FirstAsync(x => x.PatientId == patientId);
+            foreach (var amount in new[] { 60m, 59m })
+            {
+                var payment = new Payment { ClinicId = visit.ClinicId, Amount = amount, PaidAt = new DateTimeOffset(2026, 10, 3, 12, 0, 0, TimeSpan.Zero), ReceivableId = Guid.Parse("ffffffff-ffff-ffff-ffff-ffffffffffff") };
+                db.Payments.Add(payment);
+                db.PatientCareRecords.Add(new() { ClinicId = visit.ClinicId, PatientId = patientId, AppointmentId = visit.Id, Payment = payment, Source = "reservas" });
+            }
+            await db.SaveChangesAsync();
+        });
         var csv = $"referencia;data;paciente;valor\nsinal;2026-10-01;{patientId};60";
         (await admin.PostAsJsonAsync("/reports/sources/reservas/import", new ReportCsv(csv))).EnsureSuccessStatusCode();
         var report = (await admin.GetFromJsonAsync<ReportResult>("/reports/novos-agendamentos" + Period))!;
+        var deposits = (await admin.GetFromJsonAsync<ReportResult>("/reports/sinais-reserva-60" + Period))!;
+        deposits.Rows.Should().HaveCount(2);
+        deposits.Rows[0].Metrics.Select(x => x.Value).Should().Equal(1m, 60m);
+        deposits.Rows[1].Label.Should().Contain(name).And.Contain("03/10/2026");
         report.Rows.Should().HaveCount(3);
         report.Rows[0].Metrics.Single().Value.Should().Be(2);
         report.Rows[1].Label.Should().Contain(name).And.Contain("31/10/2026");

@@ -49,6 +49,7 @@ A classificação da venda como injetável ou protocolo pode ser indicada na con
 | Relatório | Finalidade | Cálculo e recorte |
 |---|---|---|
 | Novos agendamentos | Contar as consultas criadas na agenda. | Cada consulta conta uma vez pela data de criação no fuso da clínica, independentemente da data do atendimento, do status ou do pagamento de sinal. |
+| Sinais de reserva de R$ 60,00 recebidos | Conferir a base de comissão. | Cada pagamento de R$ 60,00 vinculado como sinal da reserva e com status pago conta uma vez, pela data de recebimento no fuso da clínica. |
 | Taxa de ocupação | Comparar horários ocupados e disponíveis. | Minutos ocupados dentro da disponibilidade semanal vigente divididos pelos minutos disponíveis. Sobreposições do mesmo médico contam uma vez. Exclui cancelamentos. |
 | Taxa de no-show | Medir a frequência de faltas. | Faltas divididas pela soma de consultas concluídas e faltas, pela data agendada. |
 | Taxa de cancelamento | Medir a proporção de consultas canceladas. | Consultas atualmente canceladas divididas pelas consultas agendadas para o período. |

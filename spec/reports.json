@@ -8,6 +8,13 @@
       "calculation": "Cada consulta conta uma vez pela data de criação no fuso da clínica, independentemente da data do atendimento, do status ou do pagamento de sinal."
     },
     {
+      "id": "sinais-reserva-60",
+      "group": "Agenda",
+      "title": "Sinais de reserva de R$ 60,00 recebidos",
+      "purpose": "Conferir a base de comissão dos sinais recebidos.",
+      "calculation": "Cada pagamento de R$ 60,00 vinculado como sinal da reserva e com status pago conta uma vez, pela data de recebimento no fuso da clínica."
+    },
+    {
       "id": "ocupacao",
       "group": "Agenda",
       "title": "Taxa de ocupação",
