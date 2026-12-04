@@ -5460,7 +5460,20 @@
           "amount": {
             "type": "number",
             "format": "decimal"
+          },
+          "payments": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/BookingPayment" }
           }
+        }
+      },
+      "BookingPayment": {
+        "type": "object",
+        "required": ["amount", "paymentMethod"],
+        "properties": {
+          "amount": { "type": "number", "format": "decimal", "minimum": 0.01 },
+          "paymentMethod": { "type": "string", "enum": ["Cash", "Pix", "CreditCard", "DebitCard", "Insurance"] },
+          "isReservationDeposit": { "type": "boolean", "default": false }
         }
       },
       "CreateGroupAppointmentRequest": {

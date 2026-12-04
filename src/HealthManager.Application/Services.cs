@@ -783,11 +783,21 @@ public sealed class AppointmentService(
             Source = request.Source
         };
 
+        const decimal depositAmount = 60m;
+        var payments = request.Payments ?? [];
+        if (payments.Any(x => x is null || !Enum.IsDefined(x.PaymentMethod) || x.Amount <= 0 ||
+            x.Amount > request.Amount || decimal.Round(x.Amount, 2) != x.Amount))
+            throw new InvalidOperationException("Confira o valor e a forma de cada pagamento.");
+        if (payments.Count(x => x.IsReservationDeposit) > 1 || payments.Any(x => x.IsReservationDeposit && x.Amount != depositAmount))
+            throw new InvalidOperationException("Marque apenas um pagamento de R$ 60,00 como confirmação de consulta.");
+        if (payments.Sum(x => x.Amount) > request.Amount)
+            throw new InvalidOperationException("Os pagamentos excedem o valor da consulta.");
+
         dbContext.Appointments.Add(appointment);
 
         if (request.Amount > 0)
         {
-            dbContext.Receivables.Add(new Receivable
+            var receivable = new Receivable
             {
                 ClinicId = clinicId,
                 Appointment = appointment,
@@ -799,7 +809,28 @@ public sealed class AppointmentService(
                 Description = $"Consulta {appointmentType.Name}",
                 ProfessionalId = doctor!.Id,
                 ClinicSharePercentage = doctor.ClinicSharePercentage
-            });
+            };
+            dbContext.Receivables.Add(receivable);
+            foreach (var entry in payments)
+            {
+                var payment = new Payment
+                {
+                    ClinicId = clinicId, ReceivableId = receivable.Id, Amount = entry.Amount,
+                    PaymentMethod = entry.PaymentMethod, FundsRecipient = entry.PaymentMethod is PaymentMethod.CreditCard or PaymentMethod.DebitCard
+                        ? FundsRecipient.Owner : FundsRecipient.Clinic
+                };
+                FinancialService.ApplySplit(payment, receivable);
+                receivable.ReceivedAmount += entry.Amount;
+                receivable.Status = request.Amount == receivable.ReceivedAmount ? ReceivableStatus.Paid : ReceivableStatus.Partial;
+                dbContext.Payments.Add(payment);
+                if (!entry.IsReservationDeposit) continue;
+                dbContext.PatientCareRecords.Add(new PatientCareRecord
+                {
+                    ClinicId = clinicId, PatientId = patient.Id, AppointmentId = appointment.Id,
+                    Source = "reservas", PaymentId = payment.Id, Revision = 1,
+                    Date = PatientCareService.Local(payment.PaidAt, AppHelpers.ResolveTimeZone(clinic.Timezone))
+                });
+            }
         }
 
         await outboxService.EnqueueAsync(clinicId, "appointment.created", new

@@ -56,6 +56,7 @@ policies:
     - screen: "Fechamento e repasse"
       permissions: "finance.settlements.manage"
       access: "Admin only."
+  booking_deposit: "An individual appointment may include multiple payments already received, each with amount and method. At most one BRL 60 payment may be designated as reservation confirmation. Requires finance.receivables.manage. Sum must not exceed consultation price. Save appointment, payments, balance and optional reservation link atomically. Report by payment date."
   finance_permission_result: "Roles resolve to permissions at login: PlatformAdmin and Admin hold every finance permission; Secretary holds categories/receivables view+manage, payables view and summary view; Doctor holds receivables view and summary view."
 
 finance:

@@ -109,7 +109,10 @@ public sealed record CreateAppointmentRequest(
     string? Notes,
     [Required] Guid AppointmentTypeId,
     [Range(0, double.MaxValue)] decimal Amount,
-    AppointmentSource Source = AppointmentSource.Internal);
+    AppointmentSource Source = AppointmentSource.Internal,
+    IReadOnlyList<BookingPayment>? Payments = null);
+
+public sealed record BookingPayment(decimal Amount, PaymentMethod PaymentMethod, bool IsReservationDeposit = false);
 
 public sealed record CreateGroupAppointmentRequest(
     [Required][MinLength(2)] IReadOnlyList<Guid> PatientIds,

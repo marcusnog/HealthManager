@@ -19,7 +19,7 @@ public sealed class AppointmentServiceTests
         var appointmentTypeId = Guid.NewGuid();
         var startAt = new DateTimeOffset(2026, 5, 10, 13, 0, 0, TimeSpan.Zero);
 
-        await using var dbContext = CreateDbContext();
+        await using var dbContext = TestHelpers.CreateDbContext(new FakeTenantProvider(clinicId));
         dbContext.Clinics.Add(new Clinic { Id = clinicId, Name = "Clinica A", Slug = "clinica-a", Timezone = "America/Sao_Paulo" });
         dbContext.Doctors.Add(new Doctor { Id = doctorId, ClinicId = clinicId, Name = "Dr. A", Crm = "123" });
         dbContext.Patients.AddRange(
@@ -56,6 +56,19 @@ public sealed class AppointmentServiceTests
 
         await action.Should().ThrowAsync<InvalidOperationException>()
             .WithMessage("*Conflito de horario*");
+
+        var paidVisit = new CreateAppointmentRequest(patientB, doctorId, startAt.AddHours(1), 30, null,
+            appointmentTypeId, 180, Payments: [new(60, PaymentMethod.Pix, true), new(120, PaymentMethod.CreditCard)]);
+        var excess = async () => await service.CreateAsync(paidVisit with { Amount = 179 }, CancellationToken.None);
+        await excess.Should().ThrowAsync<InvalidOperationException>();
+        var paid = await service.CreateAsync(paidVisit, CancellationToken.None);
+        var title = dbContext.Receivables.Single(x => x.AppointmentId == paid.Id);
+        title.ReceivedAmount.Should().Be(180);
+        title.Status.Should().Be(ReceivableStatus.Paid);
+        dbContext.Payments.Count(x => x.ReceivableId == title.Id).Should().Be(2);
+        var deposit = dbContext.PatientCareRecords.Single(x => x.AppointmentId == paid.Id);
+        deposit.PaymentId.Should().Be(dbContext.Payments.Single(x => x.Amount == 60).Id);
+        deposit.Source.Should().Be("reservas");
     }
 
     [Fact]

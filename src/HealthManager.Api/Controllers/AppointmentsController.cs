@@ -16,6 +16,8 @@ public sealed class AppointmentsController(AppointmentService appointmentService
     [HttpPost]
     public async Task<ActionResult<AppointmentResponse>> Create([FromBody] CreateAppointmentRequest request, CancellationToken cancellationToken)
     {
+        if (request.Payments is { Count: > 0 } && !User.HasClaim("permission", HealthManager.Domain.Permissions.FinanceReceivablesManage))
+            return Forbid();
         var response = await appointmentService.CreateAsync(request, cancellationToken);
         return CreatedAtAction(nameof(Create), new { id = response.Id }, response);
     }
