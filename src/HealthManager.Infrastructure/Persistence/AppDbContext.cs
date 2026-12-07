@@ -148,6 +148,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ITenant
             .WithMany(x => x.RefreshTokens)
             .HasForeignKey(x => x.UserId)
             .OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<RefreshToken>().HasIndex(x => x.LookupHash);
 
         modelBuilder.Entity<HealthInsurance>().HasIndex(x => new { x.ClinicId, x.Name }).IsUnique();
 

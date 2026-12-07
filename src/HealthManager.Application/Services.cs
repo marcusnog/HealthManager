@@ -1,4 +1,6 @@
 using System.Linq.Expressions;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using HealthManager.Domain;
 using Microsoft.EntityFrameworkCore;
@@ -11,6 +13,9 @@ public sealed class AuthService(
     IPasswordHasher passwordHasher,
     IJwtTokenService jwtTokenService)
 {
+    private const string RefreshTokenPrefix = "v2.";
+    private static readonly SemaphoreSlim LegacyRefreshLookup = new(1);
+
     public async Task<AuthResponse> LoginAsync(LoginRequest request, string? userAgent, CancellationToken cancellationToken)
     {
         var email = request.Email.Trim().ToLowerInvariant();
@@ -29,12 +34,7 @@ public sealed class AuthService(
 
     public async Task<AuthResponse> RefreshAsync(RefreshTokenRequest request, string? userAgent, CancellationToken cancellationToken)
     {
-        var activeTokens = await dbContext.RefreshTokens
-            .Include(x => x.User)
-            .Where(x => x.RevokedAt == null && x.ExpiresAt > DateTimeOffset.UtcNow)
-            .ToListAsync(cancellationToken);
-
-        var refreshToken = activeTokens.FirstOrDefault(x => passwordHasher.Verify(request.RefreshToken, x.TokenHash))
+        var refreshToken = await FindRefreshTokenAsync(request.RefreshToken, includeUser: true, cancellationToken)
             ?? throw new InvalidOperationException("Refresh token invalido.");
 
         refreshToken.RevokedAt = DateTimeOffset.UtcNow;
@@ -45,11 +45,7 @@ public sealed class AuthService(
 
     public async Task LogoutAsync(RefreshTokenRequest request, CancellationToken cancellationToken)
     {
-        var activeTokens = await dbContext.RefreshTokens
-            .Where(x => x.RevokedAt == null && x.ExpiresAt > DateTimeOffset.UtcNow)
-            .ToListAsync(cancellationToken);
-
-        var refreshToken = activeTokens.FirstOrDefault(x => passwordHasher.Verify(request.RefreshToken, x.TokenHash));
+        var refreshToken = await FindRefreshTokenAsync(request.RefreshToken, includeUser: false, cancellationToken);
         if (refreshToken is null)
         {
             return;
@@ -60,16 +56,59 @@ public sealed class AuthService(
         await dbContext.SaveChangesAsync(cancellationToken);
     }
 
+    private async Task<RefreshToken?> FindRefreshTokenAsync(string token, bool includeUser, CancellationToken cancellationToken)
+    {
+        var activeTokens = dbContext.RefreshTokens
+            .Where(x => x.RevokedAt == null && x.ExpiresAt > DateTimeOffset.UtcNow);
+        if (includeUser)
+            activeTokens = activeTokens.Include(x => x.User);
+
+        if (token.StartsWith(RefreshTokenPrefix, StringComparison.Ordinal))
+        {
+            var hash = HashRefreshToken(token);
+            return await activeTokens.FirstOrDefaultAsync(x => x.LookupHash == hash, cancellationToken);
+        }
+
+        // The old format concatenated two padded Base64-encoded GUIDs.
+        if (token.Length != 48 || !token.AsSpan(22, 2).SequenceEqual("==") ||
+            !token.EndsWith("==", StringComparison.Ordinal))
+            return null;
+
+        // Limit CPU spent verifying older sessions while they expire or rotate.
+        await LegacyRefreshLookup.WaitAsync(cancellationToken);
+        try
+        {
+            var legacyTokens = await activeTokens.Where(x => x.LookupHash == null)
+                .ToListAsync(cancellationToken);
+            foreach (var legacyToken in legacyTokens)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (passwordHasher.Verify(token, legacyToken.TokenHash))
+                    return legacyToken;
+            }
+            return null;
+        }
+        finally
+        {
+            LegacyRefreshLookup.Release();
+        }
+    }
+
+    private static string HashRefreshToken(string token) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
+
     private async Task<AuthResponse> IssueTokensAsync(User user, string? userAgent, CancellationToken cancellationToken)
     {
         if (!user.IsActive || user.DeletedAt is not null)
             throw new InvalidOperationException("Usuario inativo.");
         var bundle = jwtTokenService.Generate(user);
+        var refreshToken = RefreshTokenPrefix + bundle.RefreshToken;
         dbContext.RefreshTokens.Add(new RefreshToken
         {
             ClinicId = user.ClinicId,
             UserId = user.Id,
-            TokenHash = passwordHasher.Hash(bundle.RefreshToken),
+            TokenHash = passwordHasher.Hash(refreshToken),
+            LookupHash = HashRefreshToken(refreshToken),
             ExpiresAt = bundle.ExpiresAt.AddDays(30),
             UserAgent = userAgent
         });
@@ -78,7 +117,7 @@ public sealed class AuthService(
 
         return new AuthResponse(
             bundle.AccessToken,
-            bundle.RefreshToken,
+            refreshToken,
             bundle.ExpiresAt,
             new UserResponse(user.Id, user.ClinicId, user.Name, user.Email, user.Role, Permissions.ForUser(user)));
     }

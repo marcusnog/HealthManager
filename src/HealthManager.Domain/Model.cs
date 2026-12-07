@@ -376,6 +376,7 @@ public sealed class RefreshToken : TenantEntity
 {
     public Guid UserId { get; set; }
     public string TokenHash { get; set; } = string.Empty;
+    public string? LookupHash { get; set; }
     public DateTimeOffset ExpiresAt { get; set; }
     public DateTimeOffset? RevokedAt { get; set; }
     public string? UserAgent { get; set; }

@@ -329,6 +329,7 @@
   clinicId: Guid
   userId: Guid (FK User)
   tokenHash: string (BCrypt)
+  lookupHash: string? (indexed SHA-256 digest, absent for tokens issued by older releases)
   expiresAt: DateTimeOffset (UTC)
   revokedAt: DateTimeOffset?
   userAgent: string?

@@ -11,18 +11,18 @@ clinic_auth:
     lookup: "User by trimmed, case-insensitive email where DeletedAt IS NULL and IsActive = true"
     verify: "BCrypt.Verify(password, user.PasswordHash)"
     response: { accessToken, refreshToken, expiresAt, user: { id, clinicId, name, email, role } }
-    side_effect: "RefreshToken record created with BCrypt-hashed token, UserAgent from request"
+    side_effect: "Issue a versioned refresh token with 32 random bytes. Store its indexed SHA-256 digest, a BCrypt hash for release rollback compatibility, and the UserAgent from the request."
     error: "InvalidOperationException('Credenciais invalidas.') for wrong email or wrong password"
 
   refresh:
     request: POST /auth/refresh { refreshToken }
-    lookup: "All non-revoked, non-expired RefreshTokens. Match by BCrypt.Verify(tokenHash, request.refreshToken)."
+    lookup: "Find the SHA-256 digest among non-revoked, non-expired RefreshTokens. Tokens issued by an older release can still match their BCrypt hashes when their digest is absent."
     rotation: "Old refresh token revoked (RevokedAt = now). New refresh token issued."
     error: "InvalidOperationException('Refresh token invalido.') if not found"
 
   logout:
     request: POST /auth/logout { refreshToken }
-    action: "Revoke matching refresh token. Idempotent — silent if no match."
+    action: "Use the same token lookup as refresh and revoke the match. Idempotent — silent if no match."
 
   change_password:
     request: POST /auth/change-password { currentPassword, newPassword }
