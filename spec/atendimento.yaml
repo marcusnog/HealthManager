@@ -1,6 +1,6 @@
 # Atendimento humano e Meta — aprovado pelo usuário em 2026-10-12.
 scope:
-  included: [inbox, text_replies, signed_meta_webhook, delivery_status, pagination, draft_per_phone]
+  included: [inbox, text_replies, signed_meta_webhook, evolution_webhook, delivery_status, pagination, draft_per_phone]
   excluded: [ai_agent, rag, ixc, twilio, media_upload_download, automatic_appointment_changes]
   reference: "Obsidian: Gestor360 - Estado atual; gestor360-meta-migration; gestor360-whatsapp-cross-company-leak (atualizados em 2026-08-13). Referência documental, não inspeção da produção atual."
 architecture:
@@ -17,6 +17,7 @@ webhook:
   statuses: "Aplicar somente à mensagem Outbound da clínica resolvida. sent/delivered/read avançam monotonicamente; failed não substitui Delivered/Read. Evento desconhecido não cria mensagem."
   storage: "Não armazenar envelope bruto nem credenciais em logs. Mensagens são duráveis antes do ACK; lote parcialmente persistido é seguro para replay."
 outbound:
+  evolution: "Uma instância Evolution pode ser vinculada a uma única clínica ativa por configuração do servidor. Apenas as respostas de texto do Atendimento dessa clínica usam a Evolution. A janela de 24h e a persistência existentes continuam aplicáveis. Notificações automáticas e outras clínicas seguem o provedor já configurado."
   authorization: "Admin/Secretary, clinicId obrigatório, configuração habilitada; texto 1..4096 após trim."
   service_window: "Respostas livres na central exigem última mensagem recebida há menos de 24 horas, pelo timestamp do provedor. Fora da janela orientar paciente a enviar nova mensagem. Templates existentes seguem integração de notificações."
   idempotency: "ClientRequestId UUID opcional para compatibilidade, enviado pela UI e único por clínica. Mesmo id/telefone/texto retorna a mesma mensagem; conteúdo diferente é rejeitado."
@@ -28,6 +29,8 @@ inbox:
   history: "PagedResult, page/pageSize (padrão 1/50, máximo 100), mensagens recentes primeiro. Resposta inclui providerTimestamp para atualizar a janela mesmo com conversa fora da página atual da lista. UI apresenta cronologicamente e permite carregar anteriores."
   rollout_compatibility: "Durante o rollout, GET de mensagens sem page e sem pageSize preserva array cronológico limitado às últimas 50 mensagens. Clientes novos sempre enviam paginação explícita e recebem PagedResult."
 deployment:
+  evolution_environment: "EVOLUTION_ATENDIMENTO_CLINIC_ID, EVOLUTION_ATENDIMENTO_INSTANCE, EVOLUTION_ATENDIMENTO_URL, EVOLUTION_ATENDIMENTO_API_KEY e EVOLUTION_ATENDIMENTO_WEBHOOK_TOKEN. Configuração parcial não autoriza envio nem recebimento. Usar URL interna e credenciais no cofre."
+  evolution_webhook: "POST /whatsapp/webhook/evolution requer Bearer dedicado e o nome da instância vinculada. Recebe messages.upsert de conversas individuais com telefone conhecido, ignora ecos do remetente e grupos, preserva timestamp e reaproveita a deduplicação. A resposta enviada pela central registra aceite do provedor."
   meta_environment: "Docker Compose local/VPS repassa WHATSAPP_APP_SECRET e WHATSAPP_VERIFY_TOKEN para API; K3s deve fornecer ambas por Secret. Ausência continua falhando fechada, sem bloquear os demais módulos."
   frontend: "Atualizar lista e conversa a cada 10s; paginação da lista; rascunho e erro independentes por telefone, sem localStorage; envio captura destinatário/texto/chave antes do await. Estados Pending/Sent/Delivered/Read/Failed legíveis."
 acceptance:

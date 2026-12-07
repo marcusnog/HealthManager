@@ -63,6 +63,8 @@ public static class DependencyInjection
 
         services.AddHttpClient("MetaCloudApi");
         services.AddScoped<IMetaCloudApiClient, MetaCloudApiClient>();
+        services.AddHttpClient<IEvolutionAtendimentoClient, EvolutionAtendimentoClient>(client => client.Timeout = TimeSpan.FromSeconds(15))
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 
         services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             .AddJwtBearer(options =>

@@ -4,13 +4,76 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
+using HealthManager.Application;
 using HealthManager.Domain;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace HealthManager.Tests.Integration;
 
 public sealed class WhatsAppWebhookEndpointsTests
 {
+    [Fact]
+    public async Task Evolution_AcceptsOnlyBoundInstanceAndSendsReplyThroughEvolution()
+    {
+        var clinic = Guid.Parse("11111111-1111-1111-1111-111111111111");
+        var evolution = new TestEvolution(clinic);
+        await using var factory = new ApiTestFactory();
+        await using var configured = factory.WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["EVOLUTION_ATENDIMENTO_CLINIC_ID"] = clinic.ToString(),
+                ["EVOLUTION_ATENDIMENTO_INSTANCE"] = "demo",
+                ["EVOLUTION_ATENDIMENTO_URL"] = "http://evolution.internal",
+                ["EVOLUTION_ATENDIMENTO_API_KEY"] = "test-api-key",
+                ["EVOLUTION_ATENDIMENTO_WEBHOOK_TOKEN"] = "test-webhook-token"
+            }));
+            builder.ConfigureServices(services => services.Replace(ServiceDescriptor.Singleton<IEvolutionAtendimentoClient>(evolution)));
+        });
+        using var webhook = configured.CreateClient();
+        webhook.DefaultRequestHeaders.Add("X-Clinic-Id", Guid.NewGuid().ToString());
+        var data = new
+        {
+            key = new { id = "received-123", fromMe = false, remoteJid = "1234@lid", remoteJidAlt = "558587049663@s.whatsapp.net" },
+            message = new { conversation = "Olá" },
+            messageTimestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+        };
+        Task<HttpResponseMessage> PostAsync(string instance) => webhook.PostAsJsonAsync("/whatsapp/webhook/evolution", new { @event = "messages.upsert", instance, data });
+        (await PostAsync("demo")).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        webhook.DefaultRequestHeaders.Authorization = new("Bearer", "test-webhook-token");
+        (await PostAsync("wrong-instance")).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        (await PostAsync("demo")).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await PostAsync("demo")).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        using var staff = configured.CreateClient();
+        var login = await staff.PostAsJsonAsync("/auth/login", new { email = "admin@clinicaaurora.com", password = "ChangeMe123!" });
+        login.EnsureSuccessStatusCode();
+        var session = await login.Content.ReadFromJsonAsync<JsonElement>();
+        staff.DefaultRequestHeaders.Authorization = new("Bearer", session.GetProperty("accessToken").GetString());
+        const string conversation = "/whatsapp/conversations/5585987049663/messages";
+        var history = await staff.GetFromJsonAsync<JsonElement>(conversation);
+        history.GetArrayLength().Should().Be(1);
+        history[0].GetProperty("message").GetString().Should().Be("Olá");
+        var reply = await staff.PostAsJsonAsync(conversation, new { message = "Como posso ajudar?", clientRequestId = Guid.NewGuid() });
+        reply.StatusCode.Should().Be(HttpStatusCode.OK);
+        evolution.Reply.Should().Be(("5585987049663", "Como posso ajudar?"));
+    }
+
+    private sealed class TestEvolution(Guid clinicId) : IEvolutionAtendimentoClient
+    {
+        public Guid? ClinicId => clinicId;
+        public (string Phone, string Text)? Reply { get; private set; }
+
+        public Task<MetaMessageResponse> SendTextAsync(string phone, string text, CancellationToken cancellationToken)
+        {
+            Reply = (phone, text);
+            return Task.FromResult(new MetaMessageResponse { Success = true, MessageId = "reply-123" });
+        }
+    }
+
     [Fact]
     public async Task History_PreservesLegacyArray_AndReturnsPagesForNewClient()
     {

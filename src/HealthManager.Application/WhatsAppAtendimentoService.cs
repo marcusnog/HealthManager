@@ -71,7 +71,7 @@ public sealed class WhatsAppAtendimentoService(
         if (!await dbContext.WhatsAppMessages.AnyAsync(x => x.ClinicId == clinicId && x.Phone == normalized
             && x.Direction == MessageDirection.Inbound && x.ProviderTimestamp > since, cancellationToken))
             throw new InvalidOperationException("Janela de resposta encerrada. Aguarde uma nova mensagem do paciente.");
-        var result = await messagingService.SendTextAsync(clinicId, normalized, text, cancellationToken, request.ClientRequestId);
+        var result = await messagingService.SendTextAsync(clinicId, normalized, text, cancellationToken, request.ClientRequestId, atendimento: true);
         return result.StoredMessage ?? throw new InvalidOperationException(result.Error ?? "Nao foi possivel enviar a mensagem.");
     }
 }

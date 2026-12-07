@@ -6,10 +6,11 @@ namespace HealthManager.Application;
 public sealed class WhatsAppMessagingService(
     IApplicationDbContext dbContext,
     IMetaCloudApiClient metaClient,
-    IOutboxService outboxService)
+    IOutboxService outboxService,
+    IEvolutionAtendimentoClient? evolutionClient = null)
 {
-    public Task<MetaMessageResponse> SendTextAsync(Guid clinicId, string phone, string text, CancellationToken cancellationToken, Guid? clientRequestId = null)
-        => SendCoreAsync(clinicId, phone, text, (c, pid, tok, to, msg, ct) => c.SendTextAsync(pid, tok, to, msg, ct), cancellationToken, clientRequestId);
+    public Task<MetaMessageResponse> SendTextAsync(Guid clinicId, string phone, string text, CancellationToken cancellationToken, Guid? clientRequestId = null, bool atendimento = false)
+        => SendCoreAsync(clinicId, phone, text, (c, pid, tok, to, msg, ct) => c.SendTextAsync(pid, tok, to, msg, ct), cancellationToken, clientRequestId, atendimento);
 
     public Task<MetaMessageResponse> SendTemplateAsync(Guid clinicId, string phone, string templateName, string languageCode, Dictionary<string, string>? parameters, CancellationToken cancellationToken)
         => SendCoreAsync(clinicId, phone, $"[template:{templateName}]", (c, pid, tok, to, _, ct) => c.SendTemplateAsync(pid, tok, to, templateName, languageCode, parameters, ct), cancellationToken);
@@ -46,7 +47,7 @@ public sealed class WhatsAppMessagingService(
     private async Task<MetaMessageResponse> SendCoreAsync(
         Guid clinicId, string phone, string displayMessage,
         Func<IMetaCloudApiClient, string, string, string, string, CancellationToken, Task<MetaMessageResponse>> send,
-        CancellationToken cancellationToken, Guid? clientRequestId = null)
+        CancellationToken cancellationToken, Guid? clientRequestId = null, bool atendimento = false)
     {
         phone = AppHelpers.NormalizePhone(phone);
         if (clientRequestId.HasValue)
@@ -59,10 +60,12 @@ public sealed class WhatsAppMessagingService(
                 return new MetaMessageResponse { StoredMessage = ToResponse(existing), Success = existing.Status != WhatsAppMessageStatus.Failed };
             }
         }
-        var config = await dbContext.ClinicWhatsAppConfigs
-            .AsNoTracking()
+        var useEvolution = atendimento && evolutionClient?.ClinicId == clinicId;
+        var config = useEvolution ? null : await dbContext.ClinicWhatsAppConfigs.AsNoTracking()
             .FirstOrDefaultAsync(x => x.ClinicId == clinicId && x.IsEnabled, cancellationToken);
-        if (config is null)
+        if (useEvolution && !await dbContext.Clinics.AnyAsync(x => x.Id == clinicId && x.Status == ClinicStatus.Active && x.DeletedAt == null, cancellationToken))
+            return new MetaMessageResponse { Success = false, Error = "Clinica inativa." };
+        if (!useEvolution && config is null)
             return new MetaMessageResponse { Success = false, Error = "WhatsApp nao configurado para esta clinica." };
 
         var message = new WhatsAppMessage
@@ -79,7 +82,9 @@ public sealed class WhatsAppMessagingService(
         MetaMessageResponse result;
         try
         {
-            result = await send(metaClient, config.PhoneNumberOfId, config.AccessToken, phone, displayMessage, cancellationToken);
+            result = useEvolution
+                ? await evolutionClient!.SendTextAsync(phone, displayMessage, cancellationToken)
+                : await send(metaClient, config!.PhoneNumberOfId, config.AccessToken, phone, displayMessage, cancellationToken);
         }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
         {

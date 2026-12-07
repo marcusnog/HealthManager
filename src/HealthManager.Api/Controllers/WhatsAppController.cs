@@ -1,4 +1,5 @@
 using HealthManager.Application;
+using HealthManager.Infrastructure.Integrations;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using System.Security.Cryptography;
@@ -48,6 +49,25 @@ public sealed class WhatsAppController(WhatsAppWebhookService whatsAppWebhookSer
             await whatsAppWebhookService.ProcessAsync(payload.RootElement, cancellationToken);
         }
         catch (JsonException) { return BadRequest("JSON Meta invalido."); }
+        return Ok();
+    }
+
+    [HttpPost("webhook/evolution")]
+    [RequestSizeLimit(1_048_576)]
+    public async Task<IActionResult> EvolutionWebhook(CancellationToken cancellationToken)
+    {
+        if (EvolutionAtendimentoClient.GetClinicId(configuration) is not Guid clinicId) return StatusCode(503);
+        var expected = Encoding.UTF8.GetBytes("Bearer " + configuration["EVOLUTION_ATENDIMENTO_WEBHOOK_TOKEN"]);
+        var supplied = Encoding.UTF8.GetBytes(Request.Headers.Authorization.ToString());
+        if (!CryptographicOperations.FixedTimeEquals(expected, supplied)) return Unauthorized();
+        try
+        {
+            using var payload = await JsonDocument.ParseAsync(Request.Body, cancellationToken: cancellationToken);
+            if (payload.RootElement.ValueKind != JsonValueKind.Object) return BadRequest();
+            await whatsAppWebhookService.ProcessEvolutionAsync(clinicId, configuration["EVOLUTION_ATENDIMENTO_INSTANCE"]!, payload.RootElement, cancellationToken);
+        }
+        catch (JsonException) { return BadRequest("JSON Evolution invalido."); }
+        catch (UnauthorizedAccessException) { return Unauthorized(); }
         return Ok();
     }
 }

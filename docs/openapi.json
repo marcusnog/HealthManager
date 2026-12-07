@@ -3428,6 +3428,35 @@
         "operationId": "patient_application_balance_grant"
       }
     },
+    "/whatsapp/webhook/evolution": {
+      "post": {
+        "operationId": "whatsapp_evolution_webhook_receive",
+        "description": "Private Evolution webhook. Requires the dedicated Bearer token and configured instance. Maximum 1 MiB.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["event", "instance", "data"],
+                "properties": {
+                  "event": { "type": "string", "enum": ["messages.upsert"] },
+                  "instance": { "type": "string" },
+                  "data": { "type": "object", "additionalProperties": true }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Accepted" },
+          "400": { "description": "Malformed JSON" },
+          "401": { "description": "Invalid token or instance" },
+          "413": { "description": "Body too large" },
+          "503": { "description": "Integration unavailable" }
+        }
+      }
+    },
     "/whatsapp/webhook": {
       "get": {
         "operationId": "whatsapp_webhook_verify",

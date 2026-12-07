@@ -34,18 +34,7 @@ public sealed class WhatsAppWebhookService(IApplicationDbContext dbContext)
             {
                 var providerId = Text(message, "id");
                 var phone = AppHelpers.NormalizePhone(Text(message, "from") ?? "");
-                if (string.IsNullOrWhiteSpace(providerId) || phone.Length is < 12 or > 15) continue;
-                if (await dbContext.WhatsAppMessages.IgnoreQueryFilters().AnyAsync(x => x.ClinicId == clinicId
-                    && x.Direction == MessageDirection.Inbound && x.ProviderMessageId == providerId, cancellationToken)) continue;
-                var timestamp = Timestamp(message);
-                if (timestamp is null || timestamp > DateTimeOffset.UtcNow.AddMinutes(5)) continue;
-                dbContext.WhatsAppMessages.Add(new WhatsAppMessage
-                {
-                    ClinicId = clinicId, Phone = phone, ProviderMessageId = providerId,
-                    ProviderTimestamp = timestamp, Message = Content(message),
-                    Direction = MessageDirection.Inbound, Status = WhatsAppMessageStatus.Delivered
-                });
-                await dbContext.SaveChangesAsync(cancellationToken);
+                await StoreInboundAsync(clinicId, providerId, phone, Timestamp(Text(message, "timestamp")), Content(message), cancellationToken);
             }
 
             foreach (var status in Array(value, "statuses"))
@@ -73,6 +62,45 @@ public sealed class WhatsAppWebhookService(IApplicationDbContext dbContext)
         }
     }
 
+    public async Task ProcessEvolutionAsync(Guid clinicId, string instance, JsonElement payload, CancellationToken cancellationToken)
+    {
+        if (Text(payload, "instance") != instance)
+            throw new UnauthorizedAccessException("Instancia Evolution invalida.");
+        if (Text(payload, "event") != "messages.upsert" || !payload.TryGetProperty("data", out var data)
+            || data.ValueKind != JsonValueKind.Object || !data.TryGetProperty("key", out var key)
+            || key.ValueKind != JsonValueKind.Object || !key.TryGetProperty("fromMe", out var fromMe) || fromMe.ValueKind != JsonValueKind.False
+            || !data.TryGetProperty("message", out var message) || message.ValueKind != JsonValueKind.Object) return;
+
+        var jid = Text(key, "remoteJid") ?? "";
+        if (jid.EndsWith("@lid", StringComparison.Ordinal)) jid = Text(key, "remoteJidAlt") ?? "";
+        const string phoneSuffix = "@s.whatsapp.net";
+        if (!jid.EndsWith(phoneSuffix, StringComparison.Ordinal)) return;
+        var phone = jid[..^phoneSuffix.Length];
+        if (phone.Any(c => !char.IsAsciiDigit(c))) return;
+        if (phone.Length == 12 && phone.StartsWith("55", StringComparison.Ordinal) && phone[4] is >= '6' and <= '9')
+            phone = phone.Insert(4, "9");
+
+        if (!await dbContext.Clinics.IgnoreQueryFilters().AnyAsync(x => x.Id == clinicId && x.DeletedAt == null && x.Status == ClinicStatus.Active, cancellationToken)) return;
+        var text = Text(message, "conversation");
+        if (text is null && message.TryGetProperty("extendedTextMessage", out var extended)) text = Text(extended, "text");
+        var timestamp = data.TryGetProperty("messageTimestamp", out var rawTimestamp) ? rawTimestamp.ToString() : null;
+        await StoreInboundAsync(clinicId, Text(key, "id"), phone, Timestamp(timestamp), text ?? "[Conteúdo não suportado nesta central]", cancellationToken);
+    }
+
+    private async Task StoreInboundAsync(Guid clinicId, string? providerId, string phone, DateTimeOffset? timestamp, string text, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(providerId) || phone.Length is < 12 or > 15 || timestamp is null || timestamp > DateTimeOffset.UtcNow.AddMinutes(5)) return;
+        if (await dbContext.WhatsAppMessages.IgnoreQueryFilters().AnyAsync(x => x.ClinicId == clinicId
+            && x.Direction == MessageDirection.Inbound && x.ProviderMessageId == providerId, cancellationToken)) return;
+        dbContext.WhatsAppMessages.Add(new WhatsAppMessage
+        {
+            ClinicId = clinicId, Phone = phone, ProviderMessageId = providerId,
+            ProviderTimestamp = timestamp, Message = text,
+            Direction = MessageDirection.Inbound, Status = WhatsAppMessageStatus.Delivered
+        });
+        await dbContext.SaveChangesAsync(cancellationToken);
+    }
+
     private static bool CanAdvance(WhatsAppMessageStatus current, WhatsAppMessageStatus next) =>
         current != next && current != WhatsAppMessageStatus.Read && (next switch
         {
@@ -96,9 +124,9 @@ public sealed class WhatsAppWebhookService(IApplicationDbContext dbContext)
         return "[Conteúdo não suportado nesta central: " + (type ?? "desconhecido") + "]";
     }
 
-    private static DateTimeOffset? Timestamp(JsonElement message)
+    private static DateTimeOffset? Timestamp(string? timestamp)
     {
-        if (!long.TryParse(Text(message, "timestamp"), NumberStyles.None, CultureInfo.InvariantCulture, out var seconds)
+        if (!long.TryParse(timestamp, NumberStyles.None, CultureInfo.InvariantCulture, out var seconds)
             || seconds < 0 || seconds > 253402300799) return null;
         return DateTimeOffset.FromUnixTimeSeconds(seconds);
     }
