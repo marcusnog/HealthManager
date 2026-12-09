@@ -252,6 +252,11 @@ public sealed record CreateAvailabilityRequest([Required] Guid DoctorId, [Requir
 public sealed record UpdateAvailabilityRequest([Required] int DayOfWeek, [Required] string StartTime, [Required] string EndTime, bool IsAvailable);
 public sealed record DoctorAvailabilityResponse(Guid Id, Guid DoctorId, string DoctorName, int DayOfWeek, string StartTime, string EndTime, bool IsAvailable);
 
+// ── DoctorScheduleBlock ──
+public sealed record ScheduleBlockQuery(int Page = 1, int PageSize = 100, Guid? DoctorId = null, DateOnly? From = null, DateOnly? To = null);
+public sealed record CreateScheduleBlockRequest([Required] Guid DoctorId, [Required] DateTimeOffset StartAt, [Required] DateTimeOffset EndAt, [StringLength(200)] string? Reason = null);
+public sealed record DoctorScheduleBlockResponse(Guid Id, Guid DoctorId, string DoctorName, DateTimeOffset StartAt, DateTimeOffset EndAt, string? Reason, int? ConflictingAppointments = null);
+
 // ── ClinicalRecord ──
 public sealed record CreateClinicalRecordRequest(string? ChiefComplaint, string? History, string? PhysicalExam, string? Assessment, string? Plan, string? Content = null, string? Prescription = null);
 public sealed record UpdateClinicalRecordRequest(string? ChiefComplaint, string? History, string? PhysicalExam, string? Assessment, string? Plan, string? Content = null, string? Prescription = null);

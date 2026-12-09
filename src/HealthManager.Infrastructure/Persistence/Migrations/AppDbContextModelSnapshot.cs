@@ -732,6 +732,48 @@ namespace HealthManager.Infrastructure.Persistence.Migrations
                     b.ToTable("DoctorAvailabilities");
                 });
 
+            modelBuilder.Entity("HealthManager.Domain.DoctorScheduleBlock", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("ClinicId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("DeletedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("DoctorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("EndAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<DateTimeOffset>("StartAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DoctorId");
+
+                    b.HasIndex("ClinicId", "DoctorId", "StartAt", "EndAt")
+                        .IsUnique()
+                        .HasFilter("\"DeletedAt\" IS NULL");
+
+                    b.ToTable("DoctorScheduleBlocks");
+                });
+
             modelBuilder.Entity("HealthManager.Domain.DoctorSpecialty", b =>
                 {
                     b.Property<Guid>("Id")
@@ -2020,6 +2062,17 @@ namespace HealthManager.Infrastructure.Persistence.Migrations
                 });
 
             modelBuilder.Entity("HealthManager.Domain.DoctorAvailability", b =>
+                {
+                    b.HasOne("HealthManager.Domain.Doctor", "Doctor")
+                        .WithMany()
+                        .HasForeignKey("DoctorId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Doctor");
+                });
+
+            modelBuilder.Entity("HealthManager.Domain.DoctorScheduleBlock", b =>
                 {
                     b.HasOne("HealthManager.Domain.Doctor", "Doctor")
                         .WithMany()

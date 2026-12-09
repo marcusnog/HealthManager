@@ -250,6 +250,15 @@ public sealed class DoctorAvailability : TenantEntity
     public bool IsAvailable { get; set; } = true;
 }
 
+public sealed class DoctorScheduleBlock : TenantEntity
+{
+    public Guid DoctorId { get; set; }
+    public Doctor Doctor { get; set; } = null!;
+    public DateTimeOffset StartAt { get; set; }
+    public DateTimeOffset EndAt { get; set; }
+    public string? Reason { get; set; }
+}
+
 public sealed class Expense : TenantEntity
 {
     public string Description { get; set; } = string.Empty;

@@ -793,6 +793,7 @@ public sealed class AppointmentService(
 
         var endAt = request.StartAt.AddMinutes(request.DurationMinutes == 0 ? 30 : request.DurationMinutes);
         ValidateBusinessHours(clinic, request.StartAt, endAt);
+        await EnsureDoctorScheduleOpenAsync(clinicId, request.DoctorId, request.StartAt, endAt, cancellationToken);
 
         var conflict = await dbContext.Appointments.AnyAsync(x =>
             x.ClinicId == clinicId &&
@@ -901,6 +902,7 @@ public sealed class AppointmentService(
 
         var endAt = request.StartAt.AddMinutes(request.DurationMinutes == 0 ? 30 : request.DurationMinutes);
         ValidateBusinessHours(clinic, request.StartAt, endAt);
+        await EnsureDoctorScheduleOpenAsync(clinicId, request.DoctorId, request.StartAt, endAt, cancellationToken);
         var conflict = await dbContext.Appointments.AnyAsync(x =>
             x.ClinicId == clinicId && x.DoctorId == request.DoctorId && patientIds.Contains(x.PatientId) && x.DeletedAt == null &&
             x.Status != AppointmentStatus.Cancelled && request.StartAt < x.EndAt && endAt > x.StartAt,
@@ -983,6 +985,7 @@ public sealed class AppointmentService(
                     ?? throw new KeyNotFoundException("Clinica nao encontrada.");
 
                 ValidateBusinessHours(clinic, targetStartAt, targetEndAt);
+                await EnsureDoctorScheduleOpenAsync(clinicId, targetDoctorId, targetStartAt, targetEndAt, cancellationToken);
 
                 var conflict = await dbContext.Appointments.AnyAsync(x =>
                     x.ClinicId == clinicId &&
@@ -1212,6 +1215,8 @@ public sealed class AppointmentService(
                 x.Status != AppointmentStatus.Cancelled &&
                 appointment.StartAt < x.EndAt && appointment.EndAt > x.StartAt, cancellationToken);
             if (conflict) throw new InvalidOperationException("Conflito de horario para o paciente selecionado.");
+            if (request.Status is AppointmentStatus.Scheduled or AppointmentStatus.Confirmed)
+                await EnsureDoctorScheduleOpenAsync(TenantGuard.RequireClinicId(tenantProvider), appointment.DoctorId, appointment.StartAt, appointment.EndAt, cancellationToken);
         }
 
         var receivable = await dbContext.Receivables.FirstOrDefaultAsync(x =>
@@ -1265,6 +1270,22 @@ public sealed class AppointmentService(
         return (
             new DateTimeOffset(TimeZoneInfo.ConvertTimeToUtc(localStart, zone)),
             new DateTimeOffset(TimeZoneInfo.ConvertTimeToUtc(localEnd, zone)));
+    }
+
+    private async Task EnsureDoctorScheduleOpenAsync(Guid clinicId, Guid doctorId, DateTimeOffset startAt, DateTimeOffset endAt, CancellationToken cancellationToken)
+    {
+        var start = startAt.ToUniversalTime();
+        var end = endAt.ToUniversalTime();
+        var closed = await dbContext.DoctorScheduleBlocks.AnyAsync(x =>
+            x.ClinicId == clinicId &&
+            x.DoctorId == doctorId &&
+            x.DeletedAt == null &&
+            x.StartAt < end &&
+            x.EndAt > start, cancellationToken);
+        if (closed)
+        {
+            throw new InvalidOperationException("Agenda do medico fechada neste periodo.");
+        }
     }
 
     private static void ValidateBusinessHours(Clinic clinic, DateTimeOffset startAt, DateTimeOffset endAt)
@@ -3168,6 +3189,157 @@ public sealed class DoctorAvailabilityService(
         av.DeletedAt = DateTimeOffset.UtcNow;
         av.UpdatedAt = DateTimeOffset.UtcNow;
         await dbContext.SaveChangesAsync(cancellationToken);
+    }
+}
+
+// ── DoctorScheduleBlock ──
+
+public sealed class DoctorScheduleBlockService(
+    IApplicationDbContext dbContext,
+    ITenantProvider tenantProvider)
+{
+    private static readonly TimeSpan MaxDuration = TimeSpan.FromDays(92);
+
+    public async Task<PagedResult<DoctorScheduleBlockResponse>> ListAsync(ScheduleBlockQuery query, CancellationToken cancellationToken)
+    {
+        var clinicId = TenantGuard.RequireClinicId(tenantProvider);
+        var page = Math.Max(1, query.Page);
+        var pageSize = Math.Clamp(query.PageSize, 1, 500);
+        var queryable = dbContext.DoctorScheduleBlocks.AsNoTracking()
+            .Include(x => x.Doctor)
+            .Where(x => x.ClinicId == clinicId && x.DeletedAt == null);
+
+        if (query.DoctorId.HasValue)
+            queryable = queryable.Where(x => x.DoctorId == query.DoctorId.Value);
+
+        if (query.From.HasValue || query.To.HasValue)
+        {
+            var clinic = await dbContext.Clinics.AsNoTracking().FirstAsync(x => x.Id == clinicId, cancellationToken);
+            var zone = AppHelpers.ResolveTimeZone(clinic.Timezone);
+            if (query.From.HasValue)
+            {
+                var fromUtc = ClinicDayStartUtc(query.From.Value, zone);
+                queryable = queryable.Where(x => x.EndAt > fromUtc);
+            }
+            if (query.To.HasValue)
+            {
+                var toUtc = ClinicDayStartUtc(query.To.Value.AddDays(1), zone);
+                queryable = queryable.Where(x => x.StartAt < toUtc);
+            }
+        }
+
+        var total = await queryable.CountAsync(cancellationToken);
+        var items = await queryable
+            .OrderBy(x => x.StartAt).ThenBy(x => x.Doctor.Name)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
+            .Select(x => new DoctorScheduleBlockResponse(x.Id, x.DoctorId, x.Doctor.Name, x.StartAt, x.EndAt, x.Reason, null))
+            .ToListAsync(cancellationToken);
+
+        return new PagedResult<DoctorScheduleBlockResponse>(items, page, pageSize, total);
+    }
+
+    public async Task<DoctorScheduleBlockResponse> CreateAsync(CreateScheduleBlockRequest request, CancellationToken cancellationToken)
+    {
+        var clinicId = TenantGuard.RequireClinicId(tenantProvider);
+
+        var doctor = await dbContext.Doctors
+            .FirstOrDefaultAsync(x => x.Id == request.DoctorId && x.ClinicId == clinicId && x.DeletedAt == null, cancellationToken)
+            ?? throw new KeyNotFoundException("Medico nao encontrado.");
+
+        if (tenantProvider.Role == UserRole.Doctor)
+            await EnsureOwnDoctorAsync(clinicId, doctor.Id, cancellationToken);
+
+        var start = request.StartAt.ToUniversalTime();
+        var end = request.EndAt.ToUniversalTime();
+        if (end <= start)
+            throw new InvalidOperationException("O fim do fechamento deve ser posterior ao inicio.");
+        if (end - start > MaxDuration)
+            throw new InvalidOperationException("O fechamento nao pode ultrapassar 92 dias.");
+        if (end <= DateTimeOffset.UtcNow)
+            throw new InvalidOperationException("O fechamento deve terminar no futuro.");
+
+        var reason = string.IsNullOrWhiteSpace(request.Reason) ? null : request.Reason.Trim();
+        if (reason is { Length: > 200 })
+            throw new InvalidOperationException("Motivo deve ter no maximo 200 caracteres.");
+
+        var duplicate = await dbContext.DoctorScheduleBlocks.AnyAsync(x =>
+            x.ClinicId == clinicId && x.DoctorId == doctor.Id && x.DeletedAt == null &&
+            x.StartAt == start && x.EndAt == end, cancellationToken);
+        if (duplicate)
+            throw new InvalidOperationException("Ja existe um fechamento identico para este medico.");
+
+        var block = new DoctorScheduleBlock
+        {
+            ClinicId = clinicId,
+            DoctorId = doctor.Id,
+            StartAt = start,
+            EndAt = end,
+            Reason = reason
+        };
+        dbContext.DoctorScheduleBlocks.Add(block);
+        dbContext.AuditLogs.Add(new AuditLog
+        {
+            ClinicId = clinicId,
+            UserId = tenantProvider.UserId,
+            Action = "doctor_schedule_block.created",
+            EntityName = nameof(DoctorScheduleBlock),
+            EntityId = block.Id,
+            PayloadJson = JsonSerializer.Serialize(new { doctorId = doctor.Id, startAt = start, endAt = end })
+        });
+        await dbContext.SaveChangesAsync(cancellationToken);
+
+        var conflicting = await dbContext.Appointments.AsNoTracking().CountAsync(x =>
+            x.ClinicId == clinicId && x.DoctorId == doctor.Id && x.DeletedAt == null &&
+            (x.Status == AppointmentStatus.Scheduled || x.Status == AppointmentStatus.Confirmed) &&
+            x.StartAt < end && x.EndAt > start, cancellationToken);
+
+        return new DoctorScheduleBlockResponse(block.Id, block.DoctorId, doctor.Name, block.StartAt, block.EndAt, block.Reason, conflicting);
+    }
+
+    public async Task DeleteAsync(Guid id, CancellationToken cancellationToken)
+    {
+        var clinicId = TenantGuard.RequireClinicId(tenantProvider);
+        var block = await dbContext.DoctorScheduleBlocks
+            .FirstOrDefaultAsync(x => x.Id == id && x.ClinicId == clinicId && x.DeletedAt == null, cancellationToken)
+            ?? throw new KeyNotFoundException("Fechamento nao encontrado.");
+
+        if (tenantProvider.Role == UserRole.Doctor)
+            await EnsureOwnDoctorAsync(clinicId, block.DoctorId, cancellationToken);
+
+        block.DeletedAt = DateTimeOffset.UtcNow;
+        block.UpdatedAt = DateTimeOffset.UtcNow;
+        dbContext.AuditLogs.Add(new AuditLog
+        {
+            ClinicId = clinicId,
+            UserId = tenantProvider.UserId,
+            Action = "doctor_schedule_block.deleted",
+            EntityName = nameof(DoctorScheduleBlock),
+            EntityId = block.Id,
+            PayloadJson = JsonSerializer.Serialize(new { doctorId = block.DoctorId })
+        });
+        await dbContext.SaveChangesAsync(cancellationToken);
+    }
+
+    private async Task EnsureOwnDoctorAsync(Guid clinicId, Guid doctorId, CancellationToken cancellationToken)
+    {
+        var userId = tenantProvider.UserId ?? throw new UnauthorizedAccessException();
+        var email = await dbContext.Users.AsNoTracking()
+            .Where(x => x.ClinicId == clinicId && x.Id == userId && x.IsActive)
+            .Select(x => x.Email)
+            .FirstOrDefaultAsync(cancellationToken) ?? throw new UnauthorizedAccessException();
+        var ownDoctorId = await dbContext.Doctors.AsNoTracking()
+            .Where(x => x.ClinicId == clinicId && x.Email == email && x.IsActive)
+            .Select(x => (Guid?)x.Id)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (ownDoctorId != doctorId)
+            throw new ForbiddenAccessException("Medicos so podem gerenciar o fechamento da propria agenda.");
+    }
+
+    private static DateTimeOffset ClinicDayStartUtc(DateOnly date, TimeZoneInfo zone)
+    {
+        var local = new DateTime(date.Year, date.Month, date.Day, 0, 0, 0, DateTimeKind.Unspecified);
+        return new DateTimeOffset(TimeZoneInfo.ConvertTimeToUtc(local, zone));
     }
 }
 
