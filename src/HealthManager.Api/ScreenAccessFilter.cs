@@ -36,6 +36,8 @@ public sealed class ScreenAccessFilter : IAuthorizationFilter
             "appointment-types" when read => ["tipos-consulta", "agenda", "dashboard"],
             "appointment-types" => ["tipos-consulta"],
             "doctor-availabilities" => ["agenda-medicos"],
+            "doctor-schedule-blocks" when read => ["agenda-medicos", "agenda", "dashboard"],
+            "doctor-schedule-blocks" => ["agenda-medicos"],
             "health-insurances" when read => ["convenios", "pacientes"],
             "health-insurances" => ["convenios"],
             "specialties" when read => ["especialidades", "medicos"],

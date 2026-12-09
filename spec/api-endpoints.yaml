@@ -138,6 +138,11 @@ DoctorAvailabilities:
   PUT /doctor-availabilities/{id}: "{ dayOfWeek, startTime, endTime, isAvailable } -> DoctorAvailabilityResponse [ClinicStaff]"
   DELETE /doctor-availabilities/{id}: "-> 204 (soft delete) [ClinicStaff]"
 
+DoctorScheduleBlocks:
+  GET /doctor-schedule-blocks: "?page,pageSize,doctorId?,from?,to? (DateOnly, clinic-timezone day bounds; overlap filter) -> PagedResult<DoctorScheduleBlockResponse> [ClinicStaff; screens agenda-medicos|agenda|dashboard]"
+  POST /doctor-schedule-blocks: "{ doctorId, startAt, endAt, reason? } -> 201 DoctorScheduleBlockResponse (includes conflictingAppointments) [ClinicStaff; screen agenda-medicos; Doctor only for own doctorId]"
+  DELETE /doctor-schedule-blocks/{id}: "-> 204 (soft delete) [ClinicStaff; screen agenda-medicos; Doctor only for own blocks]"
+
 Internal:
   POST /internal/clinics: "{ name, slug, timezone, businessHoursJson, cnpj?, email?, phone?, address?, adminName, adminEmail, adminPassword } -> ClinicProvisioningResponse [PlatformAdminOnly]"
   POST /internal/clinics/{id}/users: "{ name, email, password, role } -> UserResponse [PlatformAdminOnly]"

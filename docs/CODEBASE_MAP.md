@@ -90,7 +90,7 @@ Main areas:
 |---|---|
 | Tenant and identity | `Clinic`, `User`, `RefreshToken`, `AuditLog` |
 | Patients | `Patient`, `PatientDocument`, `HealthInsurance` |
-| Scheduling | `Doctor`, `Specialty`, `DoctorSpecialty`, `DoctorAvailability`, `AppointmentType`, `Appointment` |
+| Scheduling | `Doctor`, `Specialty`, `DoctorSpecialty`, `DoctorAvailability`, `DoctorScheduleBlock`, `AppointmentType`, `Appointment` |
 | Finance | `Receivable`, `Payment`, `Expense`, `ExpenseCategory`, `PaymentIntent` |
 | Catalog and applications | `Product`, `Package`, `PackageItem`, `PatientProductBalance`, `PatientApplication` |
 | Clinical | `ClinicalRecord`, `ClinicalRecordAddendum` |
@@ -119,7 +119,7 @@ Important service groups:
 |---|---|
 | Identity/tenant | `AuthService`, `ClinicProvisioningService`, `TenantSettingsService`, `TenantIntegrationService` |
 | Patient/clinical | `PatientService`, `PatientPortalService`, `ClinicalRecordService`, `PatientApplicationService` |
-| Scheduling/catalog | `DoctorService`, `AppointmentService`, `AppointmentTypeService`, `HealthInsuranceService`, `SpecialtyService`, `DoctorAvailabilityService`, `ProductService`, `PackageService` |
+| Scheduling/catalog | `DoctorService`, `AppointmentService`, `AppointmentTypeService`, `HealthInsuranceService`, `SpecialtyService`, `DoctorAvailabilityService`, `DoctorScheduleBlockService`, `ProductService`, `PackageService` |
 | Finance/payments | `FinancialService`, `ExpenseService`, `ExpenseCategoryService`, `PaymentIntentService`, `CheckoutService`, `DashboardService` |
 | Messaging | `WhatsAppWebhookService`, `WhatsAppMessagingService`, `WhatsAppAtendimentoService` |
 

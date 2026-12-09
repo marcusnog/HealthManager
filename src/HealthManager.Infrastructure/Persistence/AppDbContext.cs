@@ -40,6 +40,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ITenant
     public DbSet<Specialty> Specialties => Set<Specialty>();
     public DbSet<DoctorSpecialty> DoctorSpecialties => Set<DoctorSpecialty>();
     public DbSet<DoctorAvailability> DoctorAvailabilities => Set<DoctorAvailability>();
+    public DbSet<DoctorScheduleBlock> DoctorScheduleBlocks => Set<DoctorScheduleBlock>();
     public DbSet<ClinicalRecord> ClinicalRecords => Set<ClinicalRecord>();
     public DbSet<ClinicalRecordAddendum> ClinicalRecordAddendums => Set<ClinicalRecordAddendum>();
     public DbSet<PaymentIntent> PaymentIntents => Set<PaymentIntent>();
@@ -258,6 +259,17 @@ modelBuilder.Entity<PackageItem>().HasOne(x => x.Package).WithMany(x => x.Items)
             .HasForeignKey(x => x.DoctorId)
             .OnDelete(DeleteBehavior.Restrict);
 
+        modelBuilder.Entity<DoctorScheduleBlock>()
+            .HasOne(x => x.Doctor)
+            .WithMany()
+            .HasForeignKey(x => x.DoctorId)
+            .OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<DoctorScheduleBlock>().Property(x => x.Reason).HasMaxLength(200);
+        modelBuilder.Entity<DoctorScheduleBlock>()
+            .HasIndex(x => new { x.ClinicId, x.DoctorId, x.StartAt, x.EndAt })
+            .IsUnique()
+            .HasFilter("\"DeletedAt\" IS NULL");
+
         modelBuilder.Entity<Patient>()
             .HasOne(x => x.HealthInsuranceRef)
             .WithMany()
@@ -288,6 +300,7 @@ modelBuilder.Entity<PackageItem>().HasOne(x => x.Package).WithMany(x => x.Items)
         modelBuilder.Entity<Specialty>().HasQueryFilter(x => x.DeletedAt == null && (BypassTenantFilter || TenantClinicId == null || x.ClinicId == TenantClinicId));
         modelBuilder.Entity<DoctorSpecialty>().HasQueryFilter(x => x.DeletedAt == null && (BypassTenantFilter || TenantClinicId == null || x.ClinicId == TenantClinicId));
         modelBuilder.Entity<DoctorAvailability>().HasQueryFilter(x => x.DeletedAt == null && (BypassTenantFilter || TenantClinicId == null || x.ClinicId == TenantClinicId));
+        modelBuilder.Entity<DoctorScheduleBlock>().HasQueryFilter(x => x.DeletedAt == null && (BypassTenantFilter || TenantClinicId == null || x.ClinicId == TenantClinicId));
         modelBuilder.Entity<ClinicalRecord>().HasQueryFilter(x => x.DeletedAt == null && (BypassTenantFilter || TenantClinicId == null || x.ClinicId == TenantClinicId));
         modelBuilder.Entity<ClinicalRecordAddendum>().HasQueryFilter(x => x.DeletedAt == null && (BypassTenantFilter || TenantClinicId == null || x.ClinicId == TenantClinicId));
         modelBuilder.Entity<PaymentIntent>().HasQueryFilter(x => x.DeletedAt == null && (BypassTenantFilter || TenantClinicId == null || x.ClinicId == TenantClinicId));

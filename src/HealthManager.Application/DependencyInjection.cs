@@ -32,6 +32,7 @@ services.AddScoped<ProductService>();
         services.AddScoped<HealthInsuranceService>();
         services.AddScoped<SpecialtyService>();
         services.AddScoped<DoctorAvailabilityService>();
+        services.AddScoped<DoctorScheduleBlockService>();
         services.AddScoped<ClinicalRecordService>();
         services.AddScoped<ClinicalWorkspaceService>();
         services.AddScoped<PaymentIntentService>();

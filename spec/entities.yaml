@@ -263,6 +263,17 @@
   isAvailable: bool (default true)
   # Inherited: CreatedAt, UpdatedAt, DeletedAt
 
+- DoctorScheduleBlock:
+  id: Guid (auto)
+  clinicId: Guid
+  doctorId: Guid (FK Doctor, Restrict)
+  startAt: DateTimeOffset (UTC, inclusive)
+  endAt: DateTimeOffset (UTC, exclusive; > startAt)
+  reason: string? (max 200)
+  # One-off closure of a single doctor's schedule for an hour, day, week or any interval (max 92 days).
+  # Unique index (clinicId, doctorId, startAt, endAt) filtered by DeletedAt IS NULL; overlapping but non-identical blocks are allowed.
+  # Inherited: CreatedAt, UpdatedAt, DeletedAt
+
 - ClinicalRecord:
   id: Guid (auto)
   clinicId: Guid

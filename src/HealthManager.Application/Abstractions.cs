@@ -66,6 +66,7 @@ DbSet<Product> Products { get; }
     DbSet<Specialty> Specialties { get; }
     DbSet<DoctorSpecialty> DoctorSpecialties { get; }
     DbSet<DoctorAvailability> DoctorAvailabilities { get; }
+    DbSet<DoctorScheduleBlock> DoctorScheduleBlocks { get; }
     DbSet<ClinicalRecord> ClinicalRecords { get; }
     DbSet<ClinicalRecordAddendum> ClinicalRecordAddendums { get; }
     DbSet<PaymentIntent> PaymentIntents { get; }
