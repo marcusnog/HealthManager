@@ -259,6 +259,90 @@
         }
       }
     },
+    "/assistant/status": {
+      "get": {
+        "tags": [
+          "Assistant"
+        ],
+        "operationId": "assistant_status",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Clinic administrator required"
+          }
+        }
+      }
+    },
+    "/assistant/chat": {
+      "post": {
+        "tags": [
+          "Assistant"
+        ],
+        "operationId": "assistant_chat",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssistantChatRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantChatResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Clinic administrator required"
+          },
+          "429": {
+            "description": "Too many requests for this clinic"
+          },
+          "502": {
+            "description": "Model provider failed"
+          },
+          "503": {
+            "description": "Assistant disabled"
+          }
+        }
+      }
+    },
     "/reports/{id}": {
       "get": {
         "tags": [
@@ -4637,6 +4721,130 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ReportRow"
+            }
+          }
+        }
+      },
+      "AssistantStatus": {
+        "type": "object",
+        "required": [
+          "enabled"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AssistantChatMessage": {
+        "type": "object",
+        "required": [
+          "role",
+          "content"
+        ],
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "user",
+              "assistant"
+            ]
+          },
+          "content": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          }
+        }
+      },
+      "AssistantChatRequest": {
+        "type": "object",
+        "required": [
+          "messages"
+        ],
+        "properties": {
+          "messages": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 20,
+            "items": {
+              "$ref": "#/components/schemas/AssistantChatMessage"
+            }
+          }
+        }
+      },
+      "AssistantReport": {
+        "type": "object",
+        "required": [
+          "reportId",
+          "title",
+          "from",
+          "to",
+          "rows"
+        ],
+        "properties": {
+          "reportId": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportRow"
+            }
+          }
+        }
+      },
+      "AssistantSuggestion": {
+        "type": "object",
+        "required": [
+          "reportId",
+          "title",
+          "reason"
+        ],
+        "properties": {
+          "reportId": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      },
+      "AssistantChatResponse": {
+        "type": "object",
+        "required": [
+          "reply",
+          "reports",
+          "suggestions"
+        ],
+        "properties": {
+          "reply": {
+            "type": "string"
+          },
+          "reports": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AssistantReport"
+            }
+          },
+          "suggestions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AssistantSuggestion"
             }
           }
         }

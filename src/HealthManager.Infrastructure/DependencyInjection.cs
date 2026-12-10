@@ -63,6 +63,10 @@ public static class DependencyInjection
 
         services.AddHttpClient("MetaCloudApi");
         services.AddScoped<IMetaCloudApiClient, MetaCloudApiClient>();
+        var anthropicKey = configuration["ANTHROPIC_API_KEY"];
+        services.AddSingleton<IReportAssistantModel>(new AnthropicReportAssistantModel(
+            string.IsNullOrWhiteSpace(anthropicKey) ? null : new Anthropic.AnthropicClient { ApiKey = anthropicKey },
+            string.IsNullOrWhiteSpace(configuration["ASSISTANT_MODEL"]) ? AnthropicReportAssistantModel.DefaultModel : configuration["ASSISTANT_MODEL"]!));
         services.AddHttpClient<IEvolutionAtendimentoClient, EvolutionAtendimentoClient>(client => client.Timeout = TimeSpan.FromSeconds(15))
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 

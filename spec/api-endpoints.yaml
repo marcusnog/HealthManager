@@ -223,3 +223,7 @@ Reports:
   GET /reports/{id}: "?from,to (inclusive ISO dates, <= 366 days) -> ReportResult with named numeric metrics per group, null if undefined; novos-agendamentos includes the total and individual appointments with patient identity, creation date and optional doctorName [ClinicAdmin]"
   GET /reports/sources/{source}: "?from,to,page -> source records in CSV format (100 per page) for review and correction [ClinicAdmin]"
   POST /reports/sources/{source}/import: "{ csv } -> count of validated records upserted atomically by clinic, source and reference [ClinicAdmin]"
+
+ReportAssistant:
+  GET /assistant/status: "-> { enabled } whether the report assistant is configured [ClinicAdmin]"
+  POST /assistant/chat: "{ messages: [{ role: user|assistant, content }] } -> { reply, reports: [{ reportId, title, from, to, rows: ReportRow[] }], suggestions: [{ reportId, title, reason }] }; 503 when disabled, 502 when the model provider fails, 429 over 30 requests per clinic per 10 min. See business-rules report_assistant [ClinicAdmin]"

@@ -20,6 +20,8 @@ public sealed class ApiTestFactory(string? whatsAppSecret = "test-meta-app-secre
 
     public sealed record AuthSession(string AccessToken, string RefreshToken, string Email, string Role);
 
+    public Action<IServiceCollection>? ConfigureTestServices { get; init; }
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
@@ -33,13 +35,15 @@ public sealed class ApiTestFactory(string? whatsAppSecret = "test-meta-app-secre
                 ["INMEMORY_DATABASE_NAME"] = databaseName,
                 ["SENTRY_DSN"] = "",
                 ["WHATSAPP_APP_SECRET"] = whatsAppSecret,
-                ["WHATSAPP_VERIFY_TOKEN"] = "test-meta-verify-token"
+                ["WHATSAPP_VERIFY_TOKEN"] = "test-meta-verify-token",
+                ["ANTHROPIC_API_KEY"] = ""
             });
         });
 
         builder.ConfigureServices(services =>
         {
             services.Replace(ServiceDescriptor.Singleton<IStorageService, FakeStorageService>());
+            ConfigureTestServices?.Invoke(services);
         });
     }
 

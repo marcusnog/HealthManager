@@ -34,6 +34,9 @@ builder.Services.AddRateLimiter(options =>
     options.AddPolicy("receivable-delete", context => RateLimitPartition.GetFixedWindowLimiter(
         context.RequestServices.GetRequiredService<ITenantProvider>().ClinicId?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromMinutes(15), QueueLimit = 0 }));
+    options.AddPolicy("report-assistant", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.RequestServices.GetRequiredService<ITenantProvider>().ClinicId?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(10), QueueLimit = 0 }));
 });
 builder.Services.AddSwaggerGen();
 builder.Services.AddHttpClient();
@@ -65,6 +68,8 @@ app.UseExceptionHandler(exceptionHandlerApp =>
         var statusCode = exception switch
         {
             InvalidOperationException => StatusCodes.Status400BadRequest,
+            AssistantUnavailableException => StatusCodes.Status503ServiceUnavailable,
+            AssistantProviderException => StatusCodes.Status502BadGateway,
             ForbiddenAccessException => StatusCodes.Status403Forbidden,
             UnauthorizedAccessException => StatusCodes.Status401Unauthorized,
             KeyNotFoundException => StatusCodes.Status404NotFound,
