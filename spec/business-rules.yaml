@@ -202,7 +202,8 @@ user_management:
   dashboard_finance: "Custom screen access without financeiro redacts monetary dashboard summary values to zero."
   payables_lookup: "Contas a pagar includes read-only expense category lookup even when category management screen is disabled."
   health_insurance_lookup: "Doctors have read-only access to the health insurance catalog so patient forms keep the linked insurance. Writes remain ClinicAdminOrSecretary."
-  patient_insurance_text: "Updating a patient without healthInsurance keeps the stored text while healthInsuranceId is unchanged. When the id changes, the text becomes the new insurance name, or empty if unlinked."
+  patient_insurance_text: "Updating a patient without healthInsurance keeps the stored text while healthInsuranceId is unchanged. When the id changes, or healthInsurance is blank, the text becomes the linked insurance name, or empty if unlinked. A non-blank healthInsurance is stored as sent."
+  patient_insurance_ownership: "A newly linked healthInsuranceId must be an active insurance of the same clinic (400 otherwise). An unchanged link is accepted even if that insurance was later deleted."
   patient_insurance_display: "The healthInsurance field returned for patients (staff and portal), its list filter and its sort use the linked insurance name, falling back to the stored text."
 
 clinical_workspace:

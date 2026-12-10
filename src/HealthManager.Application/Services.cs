@@ -289,6 +289,10 @@ public sealed class PatientService(
         if (exists)
             throw new InvalidOperationException("Paciente ja cadastrado para esta clinica.");
 
+        if (request.HealthInsuranceId.HasValue)
+            _ = await InsuranceNameAsync(request.HealthInsuranceId, clinicId, cancellationToken)
+                ?? throw new InvalidOperationException("Convenio invalido.");
+
         var patient = new Patient
         {
             ClinicId = clinicId,
@@ -354,14 +358,14 @@ public sealed class PatientService(
         patient.Name = request.Name;
         patient.Phone = request.Phone?.Trim() ?? "";
         patient.Email = request.Email;
-        var hiName = request.HealthInsuranceId.HasValue
-            ? await dbContext.HealthInsurances.AsNoTracking()
-                .Where(x => x.Id == request.HealthInsuranceId.Value && x.ClinicId == clinicId)
-                .Select(x => x.Name).FirstOrDefaultAsync(cancellationToken)
-            : null;
+        var hiName = await InsuranceNameAsync(request.HealthInsuranceId, clinicId, cancellationToken);
+        var linkChanged = request.HealthInsuranceId != patient.HealthInsuranceId;
+        // Only a new link is checked: a patient may keep an insurance that was deleted later.
+        if (linkChanged && request.HealthInsuranceId.HasValue && hiName is null)
+            throw new InvalidOperationException("Convenio invalido.");
         // Older records hold the insurance only as text, so an omitted value must not erase it.
-        if (request.HealthInsurance is not null || request.HealthInsuranceId != patient.HealthInsuranceId)
-            patient.HealthInsurance = request.HealthInsurance ?? hiName;
+        if (linkChanged || request.HealthInsurance is not null)
+            patient.HealthInsurance = string.IsNullOrWhiteSpace(request.HealthInsurance) ? hiName : request.HealthInsurance;
         patient.HealthInsuranceId = request.HealthInsuranceId;
         patient.Notes = request.Notes;
         ApplyDetails(patient, request.Details);
@@ -371,6 +375,13 @@ public sealed class PatientService(
 
         return new PatientResponse(patient.Id, patient.Name, patient.Cpf, patient.BirthDate, patient.Phone, patient.Email, hiName ?? patient.HealthInsurance, patient.HealthInsuranceId, hiName, patient.Notes, patient.PatientAccessToken, ToDetails(patient));
     }
+
+    private async Task<string?> InsuranceNameAsync(Guid? id, Guid clinicId, CancellationToken cancellationToken) =>
+        id.HasValue
+            ? await dbContext.HealthInsurances.AsNoTracking()
+                .Where(x => x.Id == id.Value && x.ClinicId == clinicId && x.DeletedAt == null)
+                .Select(x => x.Name).FirstOrDefaultAsync(cancellationToken)
+            : null;
 
     private static void ApplyDetails(Patient patient, PatientDetails? details)
     {

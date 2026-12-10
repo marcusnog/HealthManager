@@ -53,6 +53,33 @@ public sealed class HealthInsurancesEndpointsTests
         (await ReadAsync(await portal.GetAsync("/portal/me"))).GetProperty("healthInsurance").GetString().Should().Be("Zeta Saude");
     }
 
+    [Fact]
+    public async Task BlankText_ClearsLegacyInsurance_AndForeignLinksAreRejected()
+    {
+        await using var factory = new ApiTestFactory();
+        using var client = await factory.CreateAuthenticatedClientAsync("admin@clinicaaurora.com", "ChangeMe123!");
+        await factory.SeedSecondClinicPatientAsync();
+        var foreign = Guid.NewGuid();
+        await factory.WithDbContextAsync(async db =>
+        {
+            db.HealthInsurances.Add(new HealthInsurance { Id = foreign, ClinicId = Guid.Parse("22222222-2222-2222-2222-222222222222"), Name = "Outra Clinica" });
+            await db.SaveChangesAsync();
+        });
+        var insurance = await ReadAsync(await client.PostAsJsonAsync("/health-insurances", new { name = "Convenio Temporario" }));
+        var id = insurance.GetProperty("id").GetString();
+        var patient = await ReadAsync(await client.PostAsJsonAsync("/patients", new { name = "Paciente Legado", healthInsurance = "SulAmerica" }));
+        var url = "/patients/" + patient.GetProperty("id").GetString();
+        object Body(object? healthInsuranceId, string? healthInsurance = null) => new { name = "Paciente Legado", healthInsuranceId, healthInsurance };
+
+        (await client.PostAsJsonAsync("/patients", new { name = "Invalido", healthInsuranceId = foreign })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await client.PatchAsJsonAsync(url, Body(foreign))).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await ReadAsync(await client.PatchAsJsonAsync(url, Body(null, "")))).GetProperty("healthInsurance").GetString().Should().BeNull();
+
+        (await client.PatchAsJsonAsync(url, Body(id))).EnsureSuccessStatusCode();
+        (await client.DeleteAsync("/health-insurances/" + id)).EnsureSuccessStatusCode();
+        (await ReadAsync(await client.PatchAsJsonAsync(url, Body(id)))).GetProperty("healthInsurance").GetString().Should().Be("Convenio Temporario");
+    }
+
     private static async Task<JsonElement> ReadAsync(HttpResponseMessage response)
     {
         response.EnsureSuccessStatusCode();
