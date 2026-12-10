@@ -243,7 +243,7 @@ public sealed class PatientService(
         if (!string.IsNullOrWhiteSpace(query.HealthInsurance))
         {
             var normalizedHI = query.HealthInsurance.Trim().ToLowerInvariant();
-            patientsQuery = patientsQuery.Where(x => x.HealthInsurance != null && x.HealthInsurance.ToLower().Contains(normalizedHI));
+            patientsQuery = patientsQuery.Where(x => (x.HealthInsuranceRef != null ? x.HealthInsuranceRef.Name : x.HealthInsurance) != null && (x.HealthInsuranceRef != null ? x.HealthInsuranceRef.Name : x.HealthInsurance)!.ToLower().Contains(normalizedHI));
         }
 
         var total = await patientsQuery.CountAsync(cancellationToken);
@@ -256,7 +256,7 @@ public sealed class PatientService(
             "cpf" => AppHelpers.OrderByKey(patientsQuery, sortDesc, x => x.Cpf),
             "phone" => AppHelpers.OrderByKey(patientsQuery, sortDesc, x => x.Phone),
             "email" => AppHelpers.OrderByKey(patientsQuery, sortDesc, x => x.Email ?? ""),
-            "healthinsurance" => AppHelpers.OrderByKey(patientsQuery, sortDesc, x => x.HealthInsurance ?? ""),
+            "healthinsurance" => AppHelpers.OrderByKey(patientsQuery, sortDesc, x => (x.HealthInsuranceRef != null ? x.HealthInsuranceRef.Name : x.HealthInsurance) ?? ""),
             "createdat" => AppHelpers.OrderByKey(patientsQuery, sortDesc, x => x.CreatedAt),
             _ => AppHelpers.OrderByKey(patientsQuery, sortDesc, x => x.Name),
         };
@@ -269,7 +269,7 @@ public sealed class PatientService(
         var items = patients
             .Select(x => new PatientResponse(
                 x.Id, x.Name, x.Cpf, x.BirthDate, x.Phone, x.Email,
-                x.HealthInsurance, x.HealthInsuranceId,
+                x.HealthInsuranceRef != null ? x.HealthInsuranceRef.Name : x.HealthInsurance, x.HealthInsuranceId,
                 x.HealthInsuranceRef != null ? x.HealthInsuranceRef.Name : null,
                 x.Notes, x.PatientAccessToken, ToDetails(x)))
             .ToList();
@@ -288,6 +288,10 @@ public sealed class PatientService(
         var exists = normalizedCpf.Length > 0 && await dbContext.Patients.AnyAsync(x => x.ClinicId == clinicId && x.Cpf == normalizedCpf && x.DeletedAt == null, cancellationToken);
         if (exists)
             throw new InvalidOperationException("Paciente ja cadastrado para esta clinica.");
+
+        if (request.HealthInsuranceId.HasValue)
+            _ = await InsuranceNameAsync(request.HealthInsuranceId, clinicId, cancellationToken)
+                ?? throw new InvalidOperationException("Convenio invalido.");
 
         var patient = new Patient
         {
@@ -313,7 +317,7 @@ public sealed class PatientService(
                 .Select(x => x.Name).FirstOrDefaultAsync(cancellationToken)
             : null;
 
-        return new PatientResponse(patient.Id, patient.Name, patient.Cpf, patient.BirthDate, patient.Phone, patient.Email, patient.HealthInsurance, patient.HealthInsuranceId, hiName, patient.Notes, patient.PatientAccessToken, ToDetails(patient));
+        return new PatientResponse(patient.Id, patient.Name, patient.Cpf, patient.BirthDate, patient.Phone, patient.Email, hiName ?? patient.HealthInsurance, patient.HealthInsuranceId, hiName, patient.Notes, patient.PatientAccessToken, ToDetails(patient));
     }
 
     public async Task DeleteAsync(Guid patientId, CancellationToken cancellationToken)
@@ -354,7 +358,14 @@ public sealed class PatientService(
         patient.Name = request.Name;
         patient.Phone = request.Phone?.Trim() ?? "";
         patient.Email = request.Email;
-        patient.HealthInsurance = request.HealthInsurance;
+        var hiName = await InsuranceNameAsync(request.HealthInsuranceId, clinicId, cancellationToken);
+        var linkChanged = request.HealthInsuranceId != patient.HealthInsuranceId;
+        // Only a new link is checked: a patient may keep an insurance that was deleted later.
+        if (linkChanged && request.HealthInsuranceId.HasValue && hiName is null)
+            throw new InvalidOperationException("Convenio invalido.");
+        // Older records hold the insurance only as text, so an omitted value must not erase it.
+        if (linkChanged || request.HealthInsurance is not null)
+            patient.HealthInsurance = string.IsNullOrWhiteSpace(request.HealthInsurance) ? hiName : request.HealthInsurance;
         patient.HealthInsuranceId = request.HealthInsuranceId;
         patient.Notes = request.Notes;
         ApplyDetails(patient, request.Details);
@@ -362,14 +373,15 @@ public sealed class PatientService(
 
         await dbContext.SaveChangesAsync(cancellationToken);
 
-        var hiName = request.HealthInsuranceId.HasValue
+        return new PatientResponse(patient.Id, patient.Name, patient.Cpf, patient.BirthDate, patient.Phone, patient.Email, hiName ?? patient.HealthInsurance, patient.HealthInsuranceId, hiName, patient.Notes, patient.PatientAccessToken, ToDetails(patient));
+    }
+
+    private async Task<string?> InsuranceNameAsync(Guid? id, Guid clinicId, CancellationToken cancellationToken) =>
+        id.HasValue
             ? await dbContext.HealthInsurances.AsNoTracking()
-                .Where(x => x.Id == request.HealthInsuranceId.Value)
+                .Where(x => x.Id == id.Value && x.ClinicId == clinicId && x.DeletedAt == null)
                 .Select(x => x.Name).FirstOrDefaultAsync(cancellationToken)
             : null;
-
-        return new PatientResponse(patient.Id, patient.Name, patient.Cpf, patient.BirthDate, patient.Phone, patient.Email, patient.HealthInsurance, patient.HealthInsuranceId, hiName, patient.Notes, patient.PatientAccessToken, ToDetails(patient));
-    }
 
     private static void ApplyDetails(Patient patient, PatientDetails? details)
     {
@@ -2849,6 +2861,7 @@ public sealed class PatientPortalService(
 
         var patient = await dbContext.Patients
             .AsNoTracking()
+            .Include(x => x.HealthInsuranceRef)
             .FirstOrDefaultAsync(x => x.Cpf == normalizedCpf && x.PatientAccessToken == tokenGuid && x.DeletedAt == null, cancellationToken)
             ?? throw new UnauthorizedAccessException("CPF ou token invalido.");
 
@@ -2863,6 +2876,7 @@ public sealed class PatientPortalService(
         var patientId = RequirePatientId();
         var patient = await dbContext.Patients
             .AsNoTracking()
+            .Include(x => x.HealthInsuranceRef)
             .FirstOrDefaultAsync(x => x.Id == patientId && x.DeletedAt == null, cancellationToken)
             ?? throw new KeyNotFoundException("Paciente nao encontrado.");
         return ToProfile(patient);
@@ -2936,7 +2950,7 @@ public sealed class PatientPortalService(
         tenantProvider.UserId ?? throw new UnauthorizedAccessException("Sessao de paciente invalida.");
 
     private static PatientPortalProfileResponse ToProfile(Patient patient) =>
-        new(patient.Id, patient.Name, patient.Cpf, patient.BirthDate, patient.Phone, patient.Email, patient.HealthInsurance);
+        new(patient.Id, patient.Name, patient.Cpf, patient.BirthDate, patient.Phone, patient.Email, patient.HealthInsuranceRef?.Name ?? patient.HealthInsurance);
 }
 
 // ── HealthInsurance ──

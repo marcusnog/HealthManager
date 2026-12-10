@@ -5,7 +5,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace HealthManager.Api.Controllers;
 
 [ApiController]
-[Authorize(Policy = "ClinicAdminOrSecretary")]
+[Authorize(Policy = "ClinicStaff")]
 [Route("health-insurances")]
 public sealed class HealthInsurancesController(HealthInsuranceService healthInsuranceService) : ControllerBase
 {
@@ -14,6 +14,7 @@ public sealed class HealthInsurancesController(HealthInsuranceService healthInsu
         => Ok(await healthInsuranceService.ListAsync(query, cancellationToken));
 
     [HttpPost]
+    [Authorize(Policy = "ClinicAdminOrSecretary")]
     public async Task<ActionResult<HealthInsuranceResponse>> Create([FromBody] CreateHealthInsuranceRequest request, CancellationToken cancellationToken)
     {
         var response = await healthInsuranceService.CreateAsync(request, cancellationToken);
@@ -21,10 +22,12 @@ public sealed class HealthInsurancesController(HealthInsuranceService healthInsu
     }
 
     [HttpPut("{id:guid}")]
+    [Authorize(Policy = "ClinicAdminOrSecretary")]
     public async Task<ActionResult<HealthInsuranceResponse>> Update(Guid id, [FromBody] UpdateHealthInsuranceRequest request, CancellationToken cancellationToken)
         => Ok(await healthInsuranceService.UpdateAsync(id, request, cancellationToken));
 
     [HttpDelete("{id:guid}")]
+    [Authorize(Policy = "ClinicAdminOrSecretary")]
     public async Task<IActionResult> Delete(Guid id, CancellationToken cancellationToken)
     {
         await healthInsuranceService.DeleteAsync(id, cancellationToken);
