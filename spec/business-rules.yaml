@@ -201,6 +201,9 @@ user_management:
   screens: "dashboard, atendimento, agenda, tipos-consulta, pacientes, produtos-pacotes, financeiro, financeiro-pagar, financeiro-repasses, categorias-despesa, medicos, convenios, especialidades, agenda-medicos, configuracoes, usuarios; financial summary permission follows financeiro."
   dashboard_finance: "Custom screen access without financeiro redacts monetary dashboard summary values to zero."
   payables_lookup: "Contas a pagar includes read-only expense category lookup even when category management screen is disabled."
+  health_insurance_lookup: "Doctors have read-only access to the health insurance catalog so patient forms keep the linked insurance. Writes remain ClinicAdminOrSecretary."
+  patient_insurance_text: "Updating a patient without healthInsurance keeps the stored text while healthInsuranceId is unchanged. When the id changes, the text becomes the new insurance name, or empty if unlinked."
+  patient_insurance_display: "The healthInsurance field returned for patients (staff and portal), its list filter and its sort use the linked insurance name, falling back to the stored text."
 
 clinical_workspace:
   specification: "See clinical-workspace.yaml. Clinical catalog shared Admin/Doctor; personal only owning Doctor. Clinical entries immutable, tenant isolated, owning Doctor writes in Draft only."

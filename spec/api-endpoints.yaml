@@ -121,7 +121,7 @@ Checkout:
   GET /checkout/{paymentIntentId}: "-> CheckoutResponse [ClinicStaff]"
 
 HealthInsurances:
-  GET /health-insurances: "?page,pageSize,search -> PagedResult<HealthInsuranceResponse> [ClinicAdminOrSecretary]"
+  GET /health-insurances: "?page,pageSize,search -> PagedResult<HealthInsuranceResponse> [ClinicStaff]"
   POST /health-insurances: "{ name, phone?, contactName? } -> 201 HealthInsuranceResponse [ClinicAdminOrSecretary]"
   PUT /health-insurances/{id}: "{ name, phone?, contactName? } -> HealthInsuranceResponse [ClinicAdminOrSecretary]"
   DELETE /health-insurances/{id}: "-> 204 (soft delete) [ClinicAdminOrSecretary]"
