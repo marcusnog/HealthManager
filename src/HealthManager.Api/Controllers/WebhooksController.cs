@@ -55,8 +55,7 @@ public sealed class WebhooksController(
 
         if (intent is not null)
         {
-            var users = await dbContext.Users.AsNoTracking()
-                .Where(user => user.ClinicId == clinicId && user.IsActive && user.DeletedAt == null)
+            var users = await dbContext.PaymentNotificationUsers(clinicId, intent.ReceivableId).AsNoTracking()
                 .Select(user => new User { Id = user.Id, Role = user.Role, ScreenAccessJson = user.ScreenAccessJson })
                 .ToListAsync(ct);
             var recipients = users.Where(user => Permissions.ForUser(user).Any(permission =>

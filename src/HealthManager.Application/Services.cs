@@ -1355,28 +1355,33 @@ public sealed class FinancialService(
     IApplicationDbContext dbContext,
     ITenantProvider tenantProvider)
 {
-    public async Task<PagedResult<ReceivableResponse>> ListReceivablesAsync(FinancialQuery query, CancellationToken cancellationToken)
+    public async Task<PagedReceivableResponse> ListReceivablesAsync(FinancialQuery query, CancellationToken cancellationToken)
     {
         var clinicId = TenantGuard.RequireClinicId(tenantProvider);
-        var receivablesQuery = dbContext.Receivables.AsNoTracking()
-            .Where(x => x.ClinicId == clinicId && x.DeletedAt == null);
+        var receivablesQuery = dbContext.VisibleReceivables(tenantProvider).AsNoTracking();
+        if (query.Period == ReceivablePeriod.Custom && query.DateFrom > query.DateTo)
+            throw new InvalidOperationException("A data inicial deve ser anterior ou igual à data final.");
+        var period = await FinancialDateRange.CreateAsync(dbContext, clinicId, query.DateFrom, query.DateTo,
+            query.Period == ReceivablePeriod.CurrentMonth, query.Period.HasValue || tenantProvider.Role == UserRole.Doctor, cancellationToken);
+        if (period.Start.HasValue) receivablesQuery = receivablesQuery.Where(r => r.DueDate >= period.Start.Value);
+        if (period.End.HasValue) receivablesQuery = receivablesQuery.Where(r => r.DueDate < period.End.Value);
+
+        ReceivablePeriodTotals? periodTotals = null;
+        if (query.Period.HasValue)
+        {
+            var amounts = await receivablesQuery.Where(r => r.Status != ReceivableStatus.Cancelled)
+                .GroupBy(r => r.ClinicId)
+                .Select(g => new { Billed = g.Sum(r => r.OriginalAmount), Outstanding = g.Sum(r => r.OriginalAmount - r.ReceivedAmount) })
+                .SingleOrDefaultAsync(cancellationToken);
+            var payments = period.ByPaymentDate(dbContext.VisiblePayments(tenantProvider));
+            var received = await payments.Where(p => p.Status == PaymentStatus.Paid).SumAsync(p => (decimal?)p.Amount, cancellationToken);
+            periodTotals = new(period.DateFrom, period.DateTo, amounts?.Billed ?? 0, received ?? 0, amounts?.Outstanding ?? 0);
+        }
 
         if (!string.IsNullOrWhiteSpace(query.Status) &&
             Enum.TryParse<ReceivableStatus>(query.Status, ignoreCase: true, out var parsedStatus))
         {
             receivablesQuery = receivablesQuery.Where(x => x.Status == parsedStatus);
-        }
-
-        if (query.DateFrom.HasValue)
-        {
-            var from = query.DateFrom.Value.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
-            receivablesQuery = receivablesQuery.Where(x => x.DueDate >= from);
-        }
-
-        if (query.DateTo.HasValue)
-        {
-            var to = query.DateTo.Value.ToDateTime(TimeOnly.MaxValue, DateTimeKind.Utc);
-            receivablesQuery = receivablesQuery.Where(x => x.DueDate <= to);
         }
 
         if (!string.IsNullOrWhiteSpace(query.PatientName))
@@ -1390,6 +1395,7 @@ public sealed class FinancialService(
         var total = await receivablesQuery.CountAsync(cancellationToken);
         var items = await receivablesQuery
             .OrderByDescending(x => x.CreatedAt)
+            .ThenBy(x => x.Id)
             .Skip((query.Page - 1) * query.PageSize)
             .Take(query.PageSize)
             .Select(x => new ReceivableResponse(
@@ -1410,14 +1416,15 @@ public sealed class FinancialService(
                 x.Appointment != null && x.Appointment.Doctor != null ? x.Appointment.Doctor.Name : null))
             .ToListAsync(cancellationToken);
 
-        return new PagedResult<ReceivableResponse>(items, query.Page, query.PageSize, total);
+        return new(items, query.Page, query.PageSize, total, periodTotals);
     }
 
     public async Task<PagedResult<PaymentResponse>> ListPaymentsAsync(PaymentQuery query, CancellationToken cancellationToken)
     {
         var clinicId = TenantGuard.RequireClinicId(tenantProvider);
-        var paymentsQuery = dbContext.Payments.AsNoTracking()
-            .Where(x => x.ClinicId == clinicId && x.DeletedAt == null);
+        var period = await FinancialDateRange.CreateAsync(dbContext, clinicId, query.DateFrom, query.DateTo,
+            false, tenantProvider.Role == UserRole.Doctor, cancellationToken);
+        var paymentsQuery = period.ByPaymentDate(dbContext.VisiblePayments(tenantProvider).AsNoTracking());
 
         if (query.ReceivableId.HasValue)
         {
@@ -1426,18 +1433,6 @@ public sealed class FinancialService(
 
         if (!string.IsNullOrWhiteSpace(query.DestinationBank))
             paymentsQuery = paymentsQuery.Where(x => x.DestinationBank == query.DestinationBank.Trim());
-
-        if (query.DateFrom.HasValue)
-        {
-            var from = query.DateFrom.Value.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
-            paymentsQuery = paymentsQuery.Where(x => x.PaidAt >= from);
-        }
-
-        if (query.DateTo.HasValue)
-        {
-            var to = query.DateTo.Value.ToDateTime(TimeOnly.MaxValue, DateTimeKind.Utc);
-            paymentsQuery = paymentsQuery.Where(x => x.PaidAt <= to);
-        }
 
         var total = await paymentsQuery.CountAsync(cancellationToken);
         var items = await paymentsQuery
@@ -1744,8 +1739,8 @@ public sealed class ExpenseService(
         var monthStart = new DateTimeOffset(TimeZoneInfo.ConvertTimeToUtc(new DateTime(localNow.Year, localNow.Month, 1, 0, 0, 0, DateTimeKind.Unspecified), zone));
         var monthEnd = monthStart.AddMonths(1);
 
-        var payments = dbContext.Payments
-            .Where(x => x.ClinicId == clinicId && x.PaidAt >= monthStart && x.PaidAt < monthEnd && x.DeletedAt == null);
+        var payments = dbContext.VisiblePayments(tenantProvider)
+            .Where(x => x.PaidAt >= monthStart && x.PaidAt < monthEnd);
         if (!string.IsNullOrWhiteSpace(destinationBank))
             payments = payments.Where(x => x.DestinationBank == destinationBank.Trim());
 
@@ -1754,7 +1749,7 @@ public sealed class ExpenseService(
         var professionalLiability = await payments.Where(x => x.ProfessionalPaidAt == null).SumAsync(x => (decimal?)x.ProfessionalPayableAmount, cancellationToken) ?? 0m;
         var ownerReceivable = await payments.Where(x => x.FundsRecipient == FundsRecipient.Owner && x.OwnerSettledAt == null).SumAsync(x => (decimal?)x.Amount, cancellationToken) ?? 0m;
 
-        var totalExpenses = await dbContext.Expenses
+        var totalExpenses = tenantProvider.Role == UserRole.Doctor ? 0m : await dbContext.Expenses
             .Where(x => x.ClinicId == clinicId && x.PaidAt >= monthStart && x.PaidAt < monthEnd && x.DeletedAt == null && x.Status == ExpenseStatus.Paid)
             .SumAsync(x => (decimal?)x.Amount, cancellationToken) ?? 0m;
 
@@ -2105,7 +2100,7 @@ public sealed class PaymentIntentService(IApplicationDbContext dbContext, ITenan
     {
         var clinicId = TenantGuard.RequireClinicId(tenantProvider);
 
-        var receivable = await dbContext.Receivables
+        var receivable = await dbContext.VisibleReceivables(tenantProvider)
             .FirstOrDefaultAsync(x => x.Id == request.ReceivableId && x.ClinicId == clinicId, cancellationToken)
             ?? throw new KeyNotFoundException("Recebivel nao encontrado.");
 
@@ -2118,6 +2113,8 @@ public sealed class PaymentIntentService(IApplicationDbContext dbContext, ITenan
 
         var existing = await dbContext.PaymentIntents.AsNoTracking()
             .FirstOrDefaultAsync(x => x.IdempotencyKey == request.IdempotencyKey && x.ClinicId == clinicId, cancellationToken);
+        if (tenantProvider.Role == UserRole.Doctor && existing is not null && existing.ReceivableId != request.ReceivableId)
+            throw new InvalidOperationException("Chave de idempotência já utilizada em outra conta.");
         if (existing is not null)
             return ToResponse(existing);
 
@@ -2140,9 +2137,8 @@ public sealed class PaymentIntentService(IApplicationDbContext dbContext, ITenan
 
     public async Task<PagedResult<PaymentIntentResponse>> ListAsync(PaymentIntentQuery query, CancellationToken cancellationToken)
     {
-        var clinicId = TenantGuard.RequireClinicId(tenantProvider);
-        var q = dbContext.PaymentIntents.AsNoTracking()
-            .Where(x => x.ClinicId == clinicId);
+        TenantGuard.RequireClinicId(tenantProvider);
+        var q = dbContext.VisibleIntents(tenantProvider).AsNoTracking();
 
         if (query.ReceivableId.HasValue)
             q = q.Where(x => x.ReceivableId == query.ReceivableId.Value);
@@ -2358,7 +2354,7 @@ public sealed class CheckoutService(
     public async Task<CheckoutResponse> GetAsync(Guid paymentIntentId, CancellationToken cancellationToken)
     {
         var clinicId = TenantGuard.RequireClinicId(tenantProvider);
-        var intent = await dbContext.PaymentIntents.AsNoTracking()
+        var intent = await dbContext.VisibleIntents(tenantProvider).AsNoTracking()
             .FirstOrDefaultAsync(x => x.Id == paymentIntentId && x.ClinicId == clinicId, cancellationToken)
             ?? throw new KeyNotFoundException("Intencao de pagamento nao encontrada.");
 
@@ -2369,7 +2365,7 @@ public sealed class CheckoutService(
 
     private async Task<decimal> GetOutstandingAsync(Guid receivableId, Guid clinicId, CancellationToken cancellationToken)
     {
-        var receivable = await dbContext.Receivables.AsNoTracking()
+        var receivable = await dbContext.VisibleReceivables(tenantProvider).AsNoTracking()
             .FirstOrDefaultAsync(x => x.Id == receivableId && x.ClinicId == clinicId, cancellationToken)
             ?? throw new KeyNotFoundException("Recebivel nao encontrado.");
 
@@ -2833,9 +2829,9 @@ public sealed class DashboardService(
             && (!doctorId.HasValue || x.DoctorId == doctorId.Value), cancellationToken);
         var monthlyAppointments = await dbContext.Appointments.CountAsync(x => x.ClinicId == clinicId && x.StartAt >= monthStart && x.StartAt < monthEnd && x.DeletedAt == null
             && (!doctorId.HasValue || x.DoctorId == doctorId.Value), cancellationToken);
-        var monthlyRevenue = await dbContext.Payments.Where(x => x.ClinicId == clinicId && x.PaidAt >= monthStart && x.PaidAt < monthEnd && x.DeletedAt == null)
+        var monthlyRevenue = await dbContext.VisiblePayments(tenantProvider).Where(x => x.PaidAt >= monthStart && x.PaidAt < monthEnd)
             .SumAsync(x => (decimal?)x.Amount, cancellationToken) ?? 0m;
-        var monthlyExpenses = await dbContext.Expenses.Where(x => x.ClinicId == clinicId && x.PaidAt >= monthStart && x.PaidAt < monthEnd && x.DeletedAt == null && x.Status == ExpenseStatus.Paid)
+        var monthlyExpenses = tenantProvider.Role == UserRole.Doctor ? 0m : await dbContext.Expenses.Where(x => x.ClinicId == clinicId && x.PaidAt >= monthStart && x.PaidAt < monthEnd && x.DeletedAt == null && x.Status == ExpenseStatus.Paid)
             .SumAsync(x => (decimal?)x.Amount, cancellationToken) ?? 0m;
 
         var confirmationRate = appointmentsToday == 0 ? 0d : confirmedToday / (double)appointmentsToday;

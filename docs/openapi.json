@@ -1796,6 +1796,7 @@
     "/financial/receivables": {
       "get": {
         "operationId": "receivables_list",
+        "description": "Doctors see only their own receivables. Request a period to include totals before pagination and table filters.",
         "parameters": [
           {
             "name": "page",
@@ -1845,6 +1846,12 @@
             "name": "patientName",
             "in": "query",
             "schema": { "type": "string" }
+          },
+          {
+            "name": "period",
+            "in": "query",
+            "description": "CurrentMonth uses the clinic calendar month. Custom uses dateFrom and dateTo, allowing open-ended ranges.",
+            "schema": { "type": "string", "enum": ["CurrentMonth", "Custom"] }
           }
         ],
         "responses": {
@@ -5647,6 +5654,10 @@
       "PagedReceivableResponse": {
         "type": "object",
         "properties": {
+          "periodTotals": {
+            "nullable": true,
+            "allOf": [{ "$ref": "#/components/schemas/ReceivablePeriodTotals" }]
+          },
           "items": {
             "type": "array",
             "items": {
@@ -5662,6 +5673,17 @@
           "total": {
             "type": "integer"
           }
+        }
+      },
+      "ReceivablePeriodTotals": {
+        "type": "object",
+        "required": ["billed", "received", "outstanding"],
+        "properties": {
+          "dateFrom": { "type": "string", "format": "date", "nullable": true },
+          "dateTo": { "type": "string", "format": "date", "nullable": true },
+          "billed": { "type": "number", "description": "Original amount of non-cancelled receivables due in the period." },
+          "received": { "type": "number", "description": "Gross payments received in the period by payment date." },
+          "outstanding": { "type": "number", "description": "Current unpaid balance of non-cancelled receivables due in the period." }
         }
       },
       "PagedDoctorResponse": {

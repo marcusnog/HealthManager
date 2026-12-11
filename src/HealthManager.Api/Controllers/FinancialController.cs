@@ -14,7 +14,7 @@ public sealed class FinancialController(
 {
     [HttpGet("receivables")]
     [Authorize(Policy = "FinanceReceivablesView")]
-    public async Task<ActionResult<PagedResult<ReceivableResponse>>> ListReceivables([FromQuery] FinancialQuery query, CancellationToken cancellationToken)
+    public async Task<ActionResult<PagedReceivableResponse>> ListReceivables([FromQuery] FinancialQuery query, CancellationToken cancellationToken)
         => Ok(await financialService.ListReceivablesAsync(query, cancellationToken));
 
     [HttpPost("receivables/{id:guid}/delete")]
