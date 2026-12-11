@@ -58,8 +58,8 @@ Financial:
   # View policies accept view or manage permission; Manage policies require manage only.
   # Admin: all. Secretary: categories+receivables manage, payables view, summary view. Doctor: receivables/summary view.
   POST /financial/receivables/{id}/delete: "{ adminPassword } -> 204 (soft delete receivable and payments, audit; reject settled payments or active checkout; 429 after five attempts per clinic per 15 minutes per API instance) [FinanceReceivablesManage]"
-  GET /financial/receivables: "?page,pageSize,status,dateFrom,dateTo,patientName -> PagedResult<ReceivableResponse> (includes linked appointment date, type, status and doctor) [FinanceReceivablesView]"
-  GET /financial/payments: "?page,pageSize,receivableId,dateFrom,dateTo,destinationBank -> PagedResult<PaymentResponse> [FinanceReceivablesView]"
+  GET /financial/receivables: "?page,pageSize,status,dateFrom,dateTo,patientName,period -> paged receivables with appointment details. Optional period CurrentMonth or Custom adds periodTotals { dateFrom, dateTo, billed, received, outstanding }; CurrentMonth resolves dates in clinic timezone. Doctors see their own accounts. [FinanceReceivablesView]"
+  GET /financial/payments: "?page,pageSize,receivableId,dateFrom,dateTo,destinationBank -> PagedResult<PaymentResponse> (doctors: payments of own receivables) [FinanceReceivablesView]"
   POST /financial/payments: "{ receivableId, amount, paymentMethod, paidAt?, destinationBank?, fundsRecipient?, notes? } -> 201 PaymentResponse [FinanceReceivablesManage]"
   POST /financial/receivables/manual: "{ patientId?, description?, amount, dueDate?, paymentMethod, paidAt?, destinationBank?, fundsRecipient?, notes? } -> 201 ReceivableResponse (patient link, no appointment) [FinanceReceivablesManage]"
 
@@ -68,7 +68,7 @@ Financial:
   POST /financial/expenses: "{ description, amount, categoryId, paymentMethod, paidAt?, status?, notes? } -> 201 ExpenseResponse [FinancePayablesManage]"
   PUT /financial/expenses/{id}: "{ ... } -> ExpenseResponse [FinancePayablesManage]"
   DELETE /financial/expenses/{id}: "-> 204 [FinancePayablesManage]"
-  GET /financial/summary: "?destinationBank -> { grossReceived, totalReceived(recognized clinic revenue), professionalLiability, ownerReceivable, totalExpenses, balance(profit) } [FinanceSummaryView]"
+  GET /financial/summary: "?destinationBank -> { grossReceived, totalReceived(recognized clinic revenue), professionalLiability, ownerReceivable, totalExpenses, balance(profit) }; doctors see only contributions from their receivables, with zero clinic expenses [FinanceSummaryView]"
   GET /financial/professional-settlements: "-> ProfessionalSettlementResponse[] grouped by professional, pending items and settledItems with professionalPaidAt for reports [FinanceSettlements]"
   POST /financial/professional-settlements: "{ professionalId, paymentIds?, throughDate?, paidAt? } -> settlement summary; marks selected eligible liabilities paid (paymentIds omitted preserves settle-through-date behavior) [FinanceSettlements]"
   POST /financial/owner-settlements: "{ throughDate?, settledAt? } -> settlement summary; marks eligible Owner receipts transferred [FinanceSettlements]"
@@ -98,7 +98,7 @@ PatientApplications:
   POST /patients/{id}/applications: "{ productId, quantity?, appliedAt?, doctorId?, notes?, balanceId? } -> 201 PatientApplicationResponse (consumes balance) [DoctorOnly]"
 
 Dashboard:
-  GET /dashboard/summary: "?doctorId? -> DashboardSummaryResponse [ClinicStaff]"
+  GET /dashboard/summary: "?doctorId? -> DashboardSummaryResponse; doctor financial metrics cover only their own receipts regardless of the appointment filter [ClinicStaff]"
 
 WhatsApp:
   GET /whatsapp/webhook: "Meta verification challenge (?hub.mode,hub.verify_token,hub.challenge) [No auth]"
@@ -116,9 +116,9 @@ PatientPortal:
   GET /portal/documents: "-> PatientDocumentResponse[] [PatientPortal]"
 
 Checkout:
-  POST /checkout: "{ receivableId, paymentMethod, amount?, returnUrl? } -> 201 CheckoutResponse [ClinicStaff]"
+  POST /checkout: "{ receivableId, paymentMethod, amount?, returnUrl? } -> 201 CheckoutResponse (doctors: own receivable only) [ClinicStaff]"
   POST /portal/checkout: "{ receivableId, paymentMethod, amount?, returnUrl? } -> 201 CheckoutResponse [PatientPortal]"
-  GET /checkout/{paymentIntentId}: "-> CheckoutResponse [ClinicStaff]"
+  GET /checkout/{paymentIntentId}: "-> CheckoutResponse (doctors: own receivable only) [ClinicStaff]"
 
 HealthInsurances:
   GET /health-insurances: "?page,pageSize,search -> PagedResult<HealthInsuranceResponse> [ClinicStaff]"
@@ -162,8 +162,8 @@ ClinicalRecords:
   GET /patients/{patientId}/clinical-records: "-> ClinicalRecordResponse[] [ClinicStaff]"
 
 PaymentIntents:
-  POST /payment-intents: "{ receivableId, amount, idempotencyKey } -> PaymentIntentResponse [ClinicStaff]"
-  GET /payment-intents: "?page,pageSize,receivableId,status -> PagedResult<PaymentIntentResponse> [ClinicStaff]"
+  POST /payment-intents: "{ receivableId, amount, idempotencyKey } -> PaymentIntentResponse (doctors: own receivable only) [ClinicStaff]"
+  GET /payment-intents: "?page,pageSize,receivableId,status -> PagedResult<PaymentIntentResponse> (doctors: own receivables only) [ClinicStaff]"
   POST /payment-intents/{id}/confirm: "-> PaymentIntentResponse [ClinicAdmin]"
   POST /payment-intents/{id}/cancel: "-> PaymentIntentResponse [ClinicAdmin]"
 

@@ -46,13 +46,13 @@ policies:
       access: "Admin: view+manage. Secretary: view+manage. Doctor: view."
     - screen: "Contas a receber"
       permissions: "finance.receivables.view / finance.receivables.manage"
-      access: "Admin: view+manage. Secretary: view+manage. Doctor: view."
+      access: "Admin: view+manage. Secretary: view+manage. Doctor: view own receivables and related payments only."
     - screen: "Contas a pagar"
       permissions: "finance.payables.view / finance.payables.manage"
       access: "Admin: view+manage. Secretary: view. Doctor: none."
     - screen: "Resumo"
       permissions: "finance.summary.view"
-      access: "Admin, Secretary, Doctor: view."
+      access: "Admin and Secretary: clinic summary. Doctor: own receipts only; no clinic expenses."
     - screen: "Fechamento e repasse"
       permissions: "finance.settlements.manage"
       access: "Admin only."
@@ -60,6 +60,8 @@ policies:
   finance_permission_result: "Roles resolve to permissions at login: PlatformAdmin and Admin hold every finance permission; Secretary holds categories/receivables view+manage, payables view and summary view; Doctor holds receivables view and summary view."
 
 finance:
+  doctor_visibility: "Resolve the signed-in Doctor user to one active Doctor in the same clinic by normalized email. Missing or ambiguous links grant no rows. Receivable ownership uses professionalId with appointment.doctorId as the fallback for legacy rows. Apply before listing, counting, aggregating, looking up checkout/payment intents or notifying doctors. The dashboard and financial summary also scope receipts to the authenticated doctor and omit clinic expenses."
+  receivable_period: "The doctor opens Contas a receber on the current clinic calendar month and can choose an inclusive or open-ended date range. Period totals precede pagination and table-only patient/status filters. Billed is the original value of non-cancelled accounts due in the period, outstanding is their current unpaid balance, and received is the gross amount of active Paid payments by payment date in the period."
   commission_settings: "Admin alone reads/updates own clinic commission settings. Three independent rules: appointmentSale (deposit received at booking), completedAppointment, productReferral. Each has professionalId (nullable User ID, required when enabled; when enabled, selected user must be active, non-deleted, Doctor or Secretary in the same clinic; disabled rules may retain their previous recipient so deactivation never blocks disabling a rule), enabled, mode Fixed|Percentage, value with at most two decimals (0..1000000, enabled >0, percentage <=100), and basis. Sale basis Deposit|Consultation; completion Consultation; referral ProductSale|ProductReceived. Fixed values are BRL per qualifying event. Defaults disabled: sale/completion Fixed 0, referral Percentage 10 on ProductReceived. PUT validates all rules atomically and audits before/after with actor. General tenant settings updates preserve commissions. Configuration only: no accrual, payout or retroactive recalculation until event attribution/reporting is implemented."
   receivable_deletion: "FinanceReceivablesManage may soft-delete a receivable after verifying an active clinic Admin password; audit actor and approving admin. Limit password verification attempts to five per clinic per 15 minutes per API instance. Soft-delete associated payments to exclude them from reports. Reject settled payments and active payment intents; concurrent payment intent creation and deletion must conflict. This does not refund a gateway charge."
   payment_deletion: "FinanceReceivablesManage may soft-delete a Paid payment with an audit entry payment.deleted. Reject payments already settled with the professional or owner. Atomically subtract its amount from receivedAmount and recompute Pending/Partial/Paid, preserving Cancelled. This corrects the ledger only and does not refund a gateway charge. Concurrent balance, deletion and settlement changes return conflict rather than overwriting each other."
@@ -152,7 +154,7 @@ payment_gateway_processing:
   webhook_receiver: "POST /webhooks/payments/{provider} — generic receiver for any gateway. No auth required. HMAC signature verified via WebhookSignatureVerifier (provider-specific header)."
   signature_verification: "Shared WebhookSignatureVerifier handles Asaas (X-Asaas-Signature), MercadoPago (X-Signature), Stripe (X-Hub-Signature-256). All use HMAC-SHA256 with hex comparison."
   handler_resolver: "PaymentGatewayHandlerResolver resolves IPaymentGatewayHandler by provider enum value. Each handler maps gateway-specific payloads to WebhookPaymentResult."
-  signalr_broadcast: "On successful webhook processing, PaymentStatusChanged is sent only to active, non-deleted users of the event clinic whose current permissions include finance.receivables.view/manage. Recipients are resolved on every event, so existing connections lose delivery after revocation."
+  signalr_broadcast: "On successful webhook processing, PaymentStatusChanged is sent only to active, non-deleted users of the event clinic whose current permissions include finance.receivables.view/manage. Doctor recipients must own the receivable. Recipients are resolved on every event."
   hub_auth: "PaymentHub requires JWT auth (ClinicStaff and FinanceReceivablesView policies). JoinClinicGroup(clinicId) validates JWT clinic_id claim matches the requested clinicId — prevents joining arbitrary groups."
 
 whatsapp_messaging:

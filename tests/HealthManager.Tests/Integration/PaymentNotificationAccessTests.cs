@@ -28,10 +28,12 @@ public sealed class PaymentNotificationAccessTests
         var inactive = new User { ClinicId = clinicId, Email = "inactive@test.local", IsActive = false };
         var deleted = new User { ClinicId = clinicId, Email = "deleted@test.local", DeletedAt = DateTimeOffset.UtcNow };
         var otherClinic = new User { ClinicId = Guid.NewGuid(), Email = "other@test.local" };
+        var otherDoctor = new User { ClinicId = clinicId, Email = "other-doctor@test.local", Role = UserRole.Doctor };
         await using (var scope = app.Services.CreateAsyncScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-            db.Users.AddRange(allowed, blocked, inactive, deleted, otherClinic);
+            db.Users.AddRange(allowed, blocked, inactive, deleted, otherClinic, otherDoctor);
+            db.Doctors.Add(new Doctor { ClinicId = clinicId, Email = otherDoctor.Email, Crm = "CRM-2" });
             db.ClinicPaymentGatewayConfigs.Add(new ClinicPaymentGatewayConfig {
                 ClinicId = clinicId, Provider = PaymentGatewayProvider.Asaas, WebhookSecret = "test-secret", IsEnabled = true });
             db.PaymentIntents.Add(new PaymentIntent {
@@ -51,6 +53,8 @@ public sealed class PaymentNotificationAccessTests
         }
         await SendWebhook();
         delivery.Recipients.Should().Contain(allowed.Id.ToString());
+        delivery.Recipients.Should().Contain("a1a2a3a4-a1a2-a1a2-a1a2-a1a2a3a4a5a6");
+        delivery.Recipients.Should().NotContain(otherDoctor.Id.ToString());
         delivery.Recipients.Should().NotContain(new[] { blocked.Id, inactive.Id, deleted.Id, otherClinic.Id }.Select(id => id.ToString()));
         await using (var scope = app.Services.CreateAsyncScope())
         {
