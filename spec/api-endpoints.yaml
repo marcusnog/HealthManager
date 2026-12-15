@@ -93,6 +93,7 @@ Packages:
 
 PatientApplications:
   GET /patients/{id}/applications/balance: "-> PatientApplicationBalanceResponse[] { product, source, package?, purchased, used, remaining } [ClinicStaff]"
+  POST /patients/{id}/applications/injectable-sales: "{ productId: UUID, dueDate: YYYY-MM-DD, saleId: UUID, expectedPrice: decimal, expectedApplicationCount: int } -> 201 ReceivableResponse (idempotent for the same sale and request; 409 for reused identifiers with changed inputs or stale price/application count) [ClinicAdminOrSecretary + FinanceReceivablesManage + produtos-pacotes screen]"
   POST /patients/{id}/applications/balance: "{ source: package|individual, packageId?, productId? } -> 201 PatientApplicationBalanceResponse[] (grants purchased units) [ClinicAdminOrSecretary]" # Optional treatmentClass: Injetavel (individual) or Protocolo (package).
   GET /patients/{id}/applications: "-> PatientApplicationResponse[] (sessions, newest first) [ClinicStaff]"
   POST /patients/{id}/applications: "{ productId, quantity?, appliedAt?, doctorId?, notes?, balanceId? } -> 201 PatientApplicationResponse (consumes balance) [DoctorOnly]"

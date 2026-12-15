@@ -2633,7 +2633,7 @@ private async Task<PackageResponse> GetAsync(Guid id, Guid clinicId, Cancellatio
 
 public sealed class PatientApplicationService(IApplicationDbContext dbContext, ITenantProvider tenantProvider)
 {
-    // ponytail: lock em processo serializa aplicacoes concorrentes (1 task ECS); trocar por lock de linha no DB (SELECT ... FOR UPDATE) se escalar para multi-task.
+    // Coalesce writes within the process. Balance concurrency tokens protect writes across API instances.
     private static readonly SemaphoreSlim ApplicationGate = new(1, 1);
 
     public async Task<IReadOnlyList<PatientApplicationBalanceResponse>> GrantBalanceAsync(
@@ -2645,6 +2645,23 @@ public sealed class PatientApplicationService(IApplicationDbContext dbContext, I
         if (request.TreatmentClass is not null && request.TreatmentClass != (source == ApplicationBalanceSource.Package ? "Protocolo" : "Injetavel"))
             throw new InvalidOperationException("Classificação incompatível com a origem da venda.");
 
+        await ApplicationGate.WaitAsync(ct);
+        try
+        {
+            await StageGrantAsync(clinicId, patientId, source, request, ct);
+            await dbContext.SaveChangesAsync(ct);
+        }
+        finally
+        {
+            ApplicationGate.Release();
+        }
+
+        return await ListBalancesAsync(patientId, clinicId, ct);
+    }
+
+    private async Task StageGrantAsync(Guid clinicId, Guid patientId, ApplicationBalanceSource source,
+        GrantApplicationBalanceRequest request, CancellationToken ct)
+    {
         if (source == ApplicationBalanceSource.Package && request.PackageId.HasValue)
         {
             var package = await dbContext.Packages
@@ -2658,20 +2675,108 @@ public sealed class PatientApplicationService(IApplicationDbContext dbContext, I
         }
         else if (source == ApplicationBalanceSource.Individual && request.ProductId.HasValue)
         {
-            var product = await dbContext.Products
-                .FirstOrDefaultAsync(x => x.Id == request.ProductId && x.ClinicId == clinicId && x.IsActive, ct)
-                ?? throw new KeyNotFoundException("Produto nao encontrado.");
-            await ReportSourcesService.RecordSaleAsync(dbContext, tenantProvider, clinicId, patientId, request.TreatmentClass ?? "Individual",
-                product.Name, product.ApplicationCount, product.Price, ct);
-            await GrantUnits(clinicId, patientId, product.Id, source, null, product.ApplicationCount, ct);
+            var product = await RequireActiveProduct(clinicId, request.ProductId.Value, ct);
+            await StageIndividualGrantAsync(clinicId, patientId, product, request.TreatmentClass ?? "Individual", ct);
         }
         else
         {
             throw new InvalidOperationException("Informe packageId para pacote ou productId para venda individual.");
         }
+    }
 
-        await dbContext.SaveChangesAsync(ct);
-        return await ListBalancesAsync(patientId, clinicId, ct);
+    public async Task<ReceivableResponse> SellInjectableAsync(Guid patientId, SellInjectableRequest request, CancellationToken ct)
+    {
+        if (request.ProductId == Guid.Empty || request.SaleId == Guid.Empty || request.DueDate is not { Year: >= 1900 and <= 9998 } dueDate)
+            throw new InvalidOperationException("Informe o identificador da venda, o produto e uma data de vencimento válida.");
+
+        var clinicId = TenantGuard.RequireClinicId(tenantProvider);
+        var receivableId = StableId($"injectable-sale:{clinicId:D}:{request.SaleId:D}");
+        var terms = FormattableString.Invariant(
+            $"{receivableId:D}:{patientId:D}:{request.ProductId:D}:{dueDate:yyyy-MM-dd}:{request.ExpectedPrice:G29}:{request.ExpectedApplicationCount}");
+        var reference = "injectable-sale:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(terms)));
+
+        await ApplicationGate.WaitAsync(ct);
+        try
+        {
+            var replay = await FindInjectableSaleAsync(clinicId, patientId, receivableId, reference, ct);
+            if (replay is not null)
+                return replay;
+
+            var patient = await dbContext.Patients.AsNoTracking()
+                .FirstOrDefaultAsync(x => x.Id == patientId && x.ClinicId == clinicId, ct)
+                ?? throw new KeyNotFoundException("Paciente não encontrado.");
+            var product = await RequireActiveProduct(clinicId, request.ProductId, ct);
+            if (product.Price != request.ExpectedPrice || product.ApplicationCount != request.ExpectedApplicationCount)
+                throw new DbUpdateConcurrencyException("O preço ou a quantidade de aplicações mudou. Confira o catálogo antes de confirmar a venda.");
+            var timezone = await dbContext.Clinics.Where(x => x.Id == clinicId).Select(x => x.Timezone).FirstAsync(ct);
+            var receivable = new Receivable
+            {
+                Id = receivableId,
+                ClinicId = clinicId,
+                PatientId = patientId,
+                OriginalAmount = product.Price,
+                DueDate = ReportDates.Utc(dueDate, TimeOnly.MinValue, AppHelpers.ResolveTimeZone(timezone)),
+                Description = $"Injetável: {product.Name}"
+            };
+
+            await StageIndividualGrantAsync(clinicId, patientId, product, "Injetavel", ct, receivableId, reference);
+            dbContext.Receivables.Add(receivable);
+            try
+            {
+                await dbContext.SaveChangesAsync(ct);
+            }
+            catch (DbUpdateException)
+            {
+                // A different API instance may have committed this sale first.
+                var committed = await FindInjectableSaleAsync(clinicId, patientId, receivableId, reference, ct);
+                if (committed is null)
+                    throw;
+                return committed;
+            }
+
+            return ToInjectableSaleResponse(receivable, patient.Name);
+        }
+        finally
+        {
+            ApplicationGate.Release();
+        }
+    }
+
+    private async Task<ReceivableResponse?> FindInjectableSaleAsync(Guid clinicId, Guid patientId, Guid id, string reference, CancellationToken ct)
+    {
+        // The report record shares the receivable ID. Its immutable reference identifies the agreed sale terms.
+        var savedReference = await dbContext.ReportSourceRecords.AsNoTracking()
+            .Where(x => x.ClinicId == clinicId && x.Id == id && x.Source == "vendas")
+            .Select(x => x.Reference).FirstOrDefaultAsync(ct);
+        if (savedReference is null)
+            return null;
+
+        var receivable = await dbContext.Receivables.AsNoTracking()
+            .FirstOrDefaultAsync(x => x.ClinicId == clinicId && x.Id == id, ct);
+        if (savedReference != reference || receivable is null || receivable.PatientId != patientId)
+            throw new DbUpdateConcurrencyException("O identificador já pertence a uma venda de injetável.");
+
+        var name = await dbContext.Patients.Where(x => x.ClinicId == clinicId && x.Id == patientId).Select(x => x.Name).FirstOrDefaultAsync(ct);
+        return ToInjectableSaleResponse(receivable, name);
+    }
+
+    private static ReceivableResponse ToInjectableSaleResponse(Receivable receivable, string? patientName) =>
+        new(receivable.Id, receivable.AppointmentId, receivable.OriginalAmount, receivable.ReceivedAmount,
+            receivable.OriginalAmount - receivable.ReceivedAmount, receivable.Status,
+            receivable.DueDate, receivable.PatientId, patientName, receivable.Description);
+
+    private static Guid StableId(string key) => new(SHA256.HashData(Encoding.UTF8.GetBytes(key)).AsSpan(0, 16));
+
+    private async Task<Product> RequireActiveProduct(Guid clinicId, Guid productId, CancellationToken ct) =>
+        await dbContext.Products.FirstOrDefaultAsync(x => x.Id == productId && x.ClinicId == clinicId && x.IsActive, ct)
+        ?? throw new KeyNotFoundException("Produto não encontrado.");
+
+    private async Task StageIndividualGrantAsync(Guid clinicId, Guid patientId, Product product, string treatmentClass,
+        CancellationToken ct, Guid? saleRecordId = null, string? saleReference = null)
+    {
+        await ReportSourcesService.RecordSaleAsync(dbContext, tenantProvider, clinicId, patientId, treatmentClass,
+            product.Name, product.ApplicationCount, product.Price, ct, saleRecordId, saleReference);
+        await GrantUnits(clinicId, patientId, product.Id, ApplicationBalanceSource.Individual, null, product.ApplicationCount, ct);
     }
 
     public async Task<IReadOnlyList<PatientApplicationBalanceResponse>> ListBalancesAsync(Guid patientId, CancellationToken ct)
@@ -2774,13 +2879,18 @@ public sealed class PatientApplicationService(IApplicationDbContext dbContext, I
 
     private async Task GrantUnits(Guid clinicId, Guid patientId, Guid productId, ApplicationBalanceSource source, Guid? packageId, int units, CancellationToken ct)
     {
-        var balance = await dbContext.PatientProductBalances
-            .FirstOrDefaultAsync(x => x.ClinicId == clinicId && x.PatientId == patientId && x.ProductId == productId
-                && x.Source == source && x.PackageId == packageId, ct);
+        var matchingBalances = dbContext.PatientProductBalances
+            .Where(x => x.ClinicId == clinicId && x.PatientId == patientId && x.ProductId == productId
+                && x.Source == source && x.PackageId == packageId);
+        var balance = await matchingBalances.FirstOrDefaultAsync(ct);
         if (balance is null)
         {
+            var retiredCount = await matchingBalances.IgnoreQueryFilters().CountAsync(x => x.DeletedAt != null, ct);
             dbContext.PatientProductBalances.Add(new PatientProductBalance
             {
+                // Legacy balances keep their IDs. A stable ID prevents duplicate first grants across API instances.
+                Id = StableId(FormattableString.Invariant(
+                    $"application-balance:{clinicId:D}:{patientId:D}:{productId:D}:{(int)source}:{packageId:D}:{retiredCount}")),
                 ClinicId = clinicId,
                 PatientId = patientId,
                 ProductId = productId,

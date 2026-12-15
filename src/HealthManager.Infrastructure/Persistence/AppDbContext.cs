@@ -161,6 +161,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ITenant
 modelBuilder.Entity<PackageItem>().HasOne(x => x.Package).WithMany(x => x.Items).HasForeignKey(x => x.PackageId).OnDelete(DeleteBehavior.Restrict);
         modelBuilder.Entity<PackageItem>().HasOne(x => x.Product).WithMany().HasForeignKey(x => x.ProductId).OnDelete(DeleteBehavior.Restrict);
 
+        modelBuilder.Entity<PatientProductBalance>().Property(x => x.PurchasedUnits).IsConcurrencyToken();
+        modelBuilder.Entity<PatientProductBalance>().Property(x => x.UsedUnits).IsConcurrencyToken();
         modelBuilder.Entity<PatientProductBalance>()
             .HasOne(x => x.Patient)
             .WithMany()

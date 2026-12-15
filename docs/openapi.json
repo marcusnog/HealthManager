@@ -3507,6 +3507,52 @@
         "operationId": "patient_applications_create"
       }
     },
+    "/patients/{patientId}/applications/injectable-sales": {
+      "post": {
+        "tags": [
+          "PatientApplications"
+        ],
+        "operationId": "PatientApplicationsSellInjectable",
+        "parameters": [
+          {
+            "name": "patientId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SellInjectableRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Pending receivable for a new sale, or the existing receivable on an identical retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceivableResponse"
+                }
+              }
+            }
+          },
+          "400": { "description": "Invalid product, due date or sale identifier." },
+          "401": { "description": "Authentication required." },
+          "403": { "description": "Requires ClinicAdminOrSecretary, FinanceReceivablesManage and access to Produtos e pacotes." },
+          "404": { "description": "Active patient or product not found in the clinic." },
+          "409": { "description": "Sale identifier was already used with different inputs, its receivable is unavailable, or the confirmed catalog terms have changed." }
+        }
+      }
+    },
     "/patients/{patientId}/applications/balance": {
       "get": {
         "tags": [
@@ -6025,6 +6071,17 @@
           "doctorSpecialty": {
             "type": "string"
           }
+        }
+      },
+      "SellInjectableRequest": {
+        "type": "object",
+        "required": ["productId", "dueDate", "saleId", "expectedPrice", "expectedApplicationCount"],
+        "properties": {
+          "productId": { "type": "string", "format": "uuid" },
+          "dueDate": { "type": "string", "format": "date" },
+          "saleId": { "type": "string", "format": "uuid" },
+          "expectedPrice": { "type": "number", "minimum": 0.01 },
+          "expectedApplicationCount": { "type": "integer", "format": "int32", "minimum": 1 }
         }
       },
       "ReceivableResponse": {

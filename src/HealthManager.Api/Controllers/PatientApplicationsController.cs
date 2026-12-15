@@ -20,6 +20,16 @@ public sealed class PatientApplicationsController(PatientApplicationService serv
         return Created($"/patients/{patientId}/applications/balance", response);
     }
 
+    [HttpPost("injectable-sales")]
+    [Authorize(Policy = "ClinicAdminOrSecretary")]
+    [Authorize(Policy = "FinanceReceivablesManage")]
+    [ProducesResponseType<ReceivableResponse>(StatusCodes.Status201Created)]
+    public async Task<ActionResult<ReceivableResponse>> SellInjectable(Guid patientId, SellInjectableRequest request, CancellationToken ct)
+    {
+        var receivable = await service.SellInjectableAsync(patientId, request, ct);
+        return Created("/financial/receivables", receivable);
+    }
+
     [HttpGet]
     public async Task<ActionResult<IReadOnlyList<PatientApplicationResponse>>> ListApplications(Guid patientId, CancellationToken ct)
         => Ok(await service.ListApplicationsAsync(patientId, ct));

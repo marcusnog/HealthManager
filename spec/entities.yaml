@@ -117,11 +117,11 @@
   # Inherited: CreatedAt, UpdatedAt, DeletedAt
 
 - Receivable:
-  id: Guid (auto)
+  id: Guid (auto; injectable sales derive it from clinicId and saleId)
   clinicId: Guid
   revision: int (optimistic concurrency token)
-  appointmentId: Guid? (FK Appointment, nullable for manual receivable)
-  patientId: Guid? (FK Patient; patient associated with a manual payment, same clinic)
+  appointmentId: Guid? (FK Appointment, nullable for standalone receivables)
+  patientId: Guid? (FK Patient; patient associated with a standalone receivable, same clinic)
   originalAmount: decimal (optimistic concurrency token)
   receivedAmount: decimal (sum of active payments; optimistic concurrency token)
   status: ReceivableStatus (Pending|Partial|Paid|Cancelled; optimistic concurrency token)
@@ -197,14 +197,14 @@
   # Inherited: CreatedAt, UpdatedAt, DeletedAt
 
 - PatientProductBalance:
-  id: Guid (auto)
+  id: Guid (auto; new balances derive it from clinic, patient, product, source and package)
   clinicId: Guid
   patientId: Guid (FK Patient)
   productId: Guid (FK Product)
   source: ApplicationBalanceSource (Package|Individual)
   packageId: Guid? (FK Package; set when source=Package)
-  purchasedUnits: int (> 0; entitlement granted on sale)
-  usedUnits: int (>= 0; consumed by recorded applications)
+  purchasedUnits: int (> 0; entitlement granted on sale; optimistic concurrency token)
+  usedUnits: int (>= 0; consumed by recorded applications; optimistic concurrency token)
   # remainingUnits = purchasedUnits - usedUnits (computed)
   # Inherited: CreatedAt, UpdatedAt, DeletedAt
 

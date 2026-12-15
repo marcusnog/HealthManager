@@ -108,14 +108,14 @@ public sealed class ReportSourcesService(IApplicationDbContext db, ITenantProvid
     }
 
     internal static async Task RecordSaleAsync(IApplicationDbContext db, ITenantProvider tenant, Guid clinic, Guid patient,
-        string kind, string name, int units, decimal price, CancellationToken ct)
+        string kind, string name, int units, decimal price, CancellationToken ct, Guid? recordId = null, string? reference = null)
     {
         var zone = AppHelpers.ResolveTimeZone(await db.Clinics.Where(x => x.Id == clinic).Select(x => x.Timezone).FirstAsync(ct));
         var fields = new Dictionary<string, string> { ["paciente"] = patient.ToString(), ["tipo"] = kind, ["tratamento"] = name,
             ["unidades"] = units.ToString(CultureInfo.InvariantCulture), ["receita"] = price.ToString(CultureInfo.InvariantCulture) };
         var seller = await db.Users.Where(x => x.Id == tenant.UserId && x.ClinicId == clinic).Select(x => x.Name).FirstOrDefaultAsync(ct);
         if (seller != null) fields["colaborador"] = seller;
-        db.ReportSourceRecords.Add(new() { ClinicId = clinic, Source = "vendas", Reference = Guid.NewGuid().ToString(),
+        db.ReportSourceRecords.Add(new() { Id = recordId ?? Guid.NewGuid(), ClinicId = clinic, Source = "vendas", Reference = reference ?? Guid.NewGuid().ToString(),
             Date = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, zone).DateTime), ValuesJson = JsonSerializer.Serialize(fields) });
     }
 }

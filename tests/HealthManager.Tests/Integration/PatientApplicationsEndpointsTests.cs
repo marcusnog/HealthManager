@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using FluentAssertions;
 using HealthManager.Domain;
 using Microsoft.EntityFrameworkCore;
@@ -9,6 +10,120 @@ namespace HealthManager.Tests.Integration;
 public sealed class PatientApplicationsEndpointsTests
 {
     private static readonly Guid PatientId = Guid.Parse("dddddddd-dddd-dddd-dddd-dddddddddddd");
+
+    [Fact]
+    public async Task InjectableSaleGrantsUnitsOnceAndCanBePaidLater()
+    {
+        await using var factory = new ApiTestFactory();
+        await factory.WithDbContextAsync(async db =>
+        {
+            var admin = await db.Users.SingleAsync(x => x.Email == "admin@clinicaaurora.com");
+            db.Users.Add(new User
+            {
+                ClinicId = admin.ClinicId,
+                Name = "Secretaria Aurora",
+                Email = "secretaria@clinicaaurora.com",
+                PasswordHash = admin.PasswordHash,
+                Role = UserRole.Secretary,
+                ScreenAccessJson = """["produtos-pacotes","financeiro"]"""
+            });
+            await db.SaveChangesAsync();
+        });
+        using var secretary = await factory.CreateAuthenticatedClientAsync("secretaria@clinicaaurora.com", "ChangeMe123!");
+        using var doctor = await factory.CreateAuthenticatedClientAsync("henrique.lima@clinicaaurora.com", "ChangeMe123!");
+
+        var createdProduct = await secretary.PostAsJsonAsync("/products", new { name = "Vitamina C", price = 120m, applicationCount = 3 });
+        createdProduct.StatusCode.Should().Be(HttpStatusCode.Created);
+        var product = (await createdProduct.Content.ReadFromJsonAsync<ProductDto>())!;
+        var path = $"/patients/{PatientId}/applications/injectable-sales";
+        var request = new HealthManager.Application.SellInjectableRequest(product.Id, new DateOnly(2027, 8, 20), Guid.NewGuid(), product.Price, product.ApplicationCount);
+
+        (await doctor.PostAsJsonAsync(path, request)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await secretary.PostAsJsonAsync(path, request with { ExpectedPrice = 100m })).StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await secretary.PostAsJsonAsync(path, request with { ExpectedApplicationCount = 2 })).StatusCode.Should().Be(HttpStatusCode.Conflict);
+        var attempts = await Task.WhenAll(secretary.PostAsJsonAsync(path, request), secretary.PostAsJsonAsync(path, request));
+        attempts.Should().OnlyContain(x => x.StatusCode == HttpStatusCode.Created);
+        var id = (await attempts[0].Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+        (await attempts[1].Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid().Should().Be(id);
+        (await secretary.PostAsJsonAsync(path, request with { DueDate = new DateOnly(2027, 8, 21) }))
+            .StatusCode.Should().Be(HttpStatusCode.Conflict);
+
+        await factory.WithDbContextAsync(async db =>
+        {
+            var receivable = await db.Receivables.SingleAsync(x => x.Id == id);
+            receivable.PatientId.Should().Be(PatientId);
+            receivable.AppointmentId.Should().BeNull();
+            receivable.OriginalAmount.Should().Be(120m);
+            receivable.ReceivedAmount.Should().Be(0);
+            receivable.Status.Should().Be(ReceivableStatus.Pending);
+            receivable.DueDate.Should().Be(DateTimeOffset.Parse("2027-08-20T03:00:00Z"));
+            (await db.Payments.CountAsync(x => x.ReceivableId == id)).Should().Be(0);
+            var balance = await db.PatientProductBalances.SingleAsync(x => x.PatientId == PatientId && x.ProductId == product.Id);
+            balance.PurchasedUnits.Should().Be(3);
+            balance.Source.Should().Be(ApplicationBalanceSource.Individual);
+            var report = await db.ReportSourceRecords.IgnoreQueryFilters().SingleAsync(x => x.Id == id && x.Source == "vendas");
+            using var fields = JsonDocument.Parse(report.ValuesJson);
+            fields.RootElement.GetProperty("tipo").GetString().Should().Be("Injetavel");
+            fields.RootElement.GetProperty("unidades").GetString().Should().Be("3");
+            fields.RootElement.GetProperty("receita").GetString().Should().Be("120");
+            var item = await db.Products.SingleAsync(x => x.Id == product.Id);
+            item.Price = 135m;
+            item.ApplicationCount = 4;
+            await db.SaveChangesAsync();
+        });
+
+        (await secretary.PostAsJsonAsync("/financial/payments", new { receivableId = id, amount = 40m, paymentMethod = "Pix" }))
+            .StatusCode.Should().Be(HttpStatusCode.Created);
+        var replay = await secretary.PostAsJsonAsync(path, request);
+        replay.StatusCode.Should().Be(HttpStatusCode.Created);
+        (await replay.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("receivedAmount").GetDecimal().Should().Be(40m);
+        (await secretary.PostAsJsonAsync("/financial/payments", new { receivableId = id, amount = 80m, paymentMethod = "Pix" }))
+            .StatusCode.Should().Be(HttpStatusCode.Created);
+        await factory.WithDbContextAsync(async db =>
+        {
+            var receivable = await db.Receivables.SingleAsync(x => x.Id == id);
+            receivable.Status.Should().Be(ReceivableStatus.Paid);
+            receivable.ReceivedAmount.Should().Be(120m);
+        });
+    }
+
+    [Fact]
+    public async Task InjectableSaleRejectsOtherClinicAndInactiveCatalog()
+    {
+        await using var factory = new ApiTestFactory();
+        await factory.SeedSecondClinicPatientAsync();
+        using var admin = await factory.CreateAuthenticatedClientAsync("admin@clinicaaurora.com", "ChangeMe123!");
+        var otherClinic = Guid.Parse("22222222-2222-2222-2222-222222222222");
+        var otherPatient = Guid.Parse("99999999-9999-9999-9999-999999999999");
+        var localProduct = new Product
+        {
+            ClinicId = Guid.Parse("11111111-1111-1111-1111-111111111111"), Name = "Produto local", Price = 50m
+        };
+        var otherProduct = new Product { ClinicId = otherClinic, Name = "Produto externo", Price = 75m };
+        var inactive = new Product { ClinicId = localProduct.ClinicId, Name = "Produto inativo", Price = 90m, IsActive = false };
+        await factory.WithDbContextAsync(async db =>
+        {
+            db.Products.AddRange(localProduct, otherProduct, inactive);
+            await db.SaveChangesAsync();
+        });
+
+        async Task<HttpStatusCode> Sell(Guid patientId, Guid productId)
+        {
+            var response = await admin.PostAsJsonAsync($"/patients/{patientId}/applications/injectable-sales",
+                new { productId, dueDate = "2027-08-20", saleId = Guid.NewGuid(), expectedPrice = 50m, expectedApplicationCount = 1 });
+            return response.StatusCode;
+        }
+
+        (await Sell(otherPatient, localProduct.Id)).Should().Be(HttpStatusCode.NotFound);
+        (await Sell(PatientId, otherProduct.Id)).Should().Be(HttpStatusCode.NotFound);
+        (await Sell(PatientId, inactive.Id)).Should().Be(HttpStatusCode.NotFound);
+        await factory.WithDbContextAsync(async db =>
+        {
+            (await db.PatientProductBalances.IgnoreQueryFilters().CountAsync()).Should().Be(0);
+            (await db.ReportSourceRecords.IgnoreQueryFilters().CountAsync(x => x.Source == "vendas")).Should().Be(0);
+            (await db.Receivables.IgnoreQueryFilters().CountAsync(x => x.AppointmentId == null)).Should().Be(0);
+        });
+    }
 
     [Fact]
     public async Task SaleGrantAndApplicationFlow_ShouldTrackPackageAndIndividualBalances()
