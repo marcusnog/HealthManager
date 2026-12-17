@@ -88,6 +88,12 @@ public sealed class FinancialPermissionsTests
         });
         create.StatusCode.Should().Be(HttpStatusCode.Created);
 
+        (await secretaryClient.GetAsync("/financial/summary")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        var dashboard = await secretaryClient.GetFromJsonAsync<HealthManager.Application.DashboardSummaryResponse>("/dashboard/summary");
+        dashboard!.MonthlyRevenue.Should().Be(0);
+        dashboard.MonthlyExpenses.Should().Be(0);
+        dashboard.MonthlyBalance.Should().Be(0);
+
         (await secretaryClient.GetAsync("/financial/expenses")).StatusCode.Should().Be(HttpStatusCode.OK);
 
         var createExpense = await secretaryClient.PostAsJsonAsync("/financial/expenses", new
