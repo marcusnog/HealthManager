@@ -50,8 +50,7 @@ public static class Permissions
         [
             FinanceCategoriesView, FinanceCategoriesManage,
             FinanceReceivablesView, FinanceReceivablesManage,
-            FinancePayablesView,
-            FinanceSummaryView
+            FinancePayablesView
         ],
         UserRole.Doctor =>
         [
