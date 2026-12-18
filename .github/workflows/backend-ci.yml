@@ -43,8 +43,8 @@ jobs:
         run: dotnet tool run reportgenerator -reports:"TestResults/**/coverage.cobertura.xml" -targetdir:"CoverageReport" -reporttypes:"Html;Cobertura;MarkdownSummaryGithub"
 
       - name: Publish coverage summary
-        if: always()
-        run: cat CoverageReport/SummaryGithub.md >> $GITHUB_STEP_SUMMARY
+        if: always() && hashFiles('CoverageReport/SummaryGithub.md') != ''
+        run: cat CoverageReport/SummaryGithub.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload coverage artifacts
         uses: actions/upload-artifact@v4

@@ -132,7 +132,7 @@ public sealed class AssistantEndpointsTests
                 Amount = 150m,
                 ClinicRevenueAmount = 150m,
                 Status = PaymentStatus.Paid,
-                PaidAt = DateTimeOffset.UtcNow.AddDays(-1),
+                PaidAt = new DateTimeOffset(2026, 6, 15, 12, 0, 0, TimeSpan.Zero),
             });
             await db.SaveChangesAsync();
         });
