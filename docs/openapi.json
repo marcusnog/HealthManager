@@ -5723,13 +5723,15 @@
       },
       "ReceivablePeriodTotals": {
         "type": "object",
-        "required": ["billed", "received", "outstanding"],
+        "required": ["billed", "received", "outstanding", "receivedFromDueAccounts", "professionalPayoutOutstanding"],
         "properties": {
           "dateFrom": { "type": "string", "format": "date", "nullable": true },
           "dateTo": { "type": "string", "format": "date", "nullable": true },
           "billed": { "type": "number", "description": "Original amount of non-cancelled receivables due in the period." },
           "received": { "type": "number", "description": "Gross payments received in the period by payment date." },
-          "outstanding": { "type": "number", "description": "Current unpaid balance of non-cancelled receivables due in the period." }
+          "outstanding": { "type": "number", "description": "Current unpaid balance of non-cancelled receivables due in the period." },
+          "receivedFromDueAccounts": { "type": "number", "description": "Accumulated received amount of non-cancelled receivables due in the period, regardless of payment date." },
+          "professionalPayoutOutstanding": { "type": "number", "description": "Outstanding professional share of active paid payments made in the period, excluding settled shares." }
         }
       },
       "PagedDoctorResponse": {

@@ -1374,8 +1374,18 @@ public sealed class FinancialService(
                 .Select(g => new { Billed = g.Sum(r => r.OriginalAmount), Outstanding = g.Sum(r => r.OriginalAmount - r.ReceivedAmount) })
                 .SingleOrDefaultAsync(cancellationToken);
             var payments = period.ByPaymentDate(dbContext.VisiblePayments(tenantProvider));
-            var received = await payments.Where(p => p.Status == PaymentStatus.Paid).SumAsync(p => (decimal?)p.Amount, cancellationToken);
-            periodTotals = new(period.DateFrom, period.DateTo, amounts?.Billed ?? 0, received ?? 0, amounts?.Outstanding ?? 0);
+            var paymentTotals = await payments.Where(p => p.Status == PaymentStatus.Paid)
+                .GroupBy(p => p.ClinicId)
+                .Select(g => new
+                {
+                    Received = g.Sum(p => p.Amount),
+                    ProfessionalPayoutOutstanding = g.Sum(p => p.ProfessionalPaidAt == null ? p.ProfessionalPayableAmount : 0m)
+                })
+                .SingleOrDefaultAsync(cancellationToken);
+            var billed = amounts?.Billed ?? 0;
+            var outstanding = amounts?.Outstanding ?? 0;
+            periodTotals = new(period.DateFrom, period.DateTo, billed, paymentTotals?.Received ?? 0, outstanding,
+                billed - outstanding, paymentTotals?.ProfessionalPayoutOutstanding ?? 0);
         }
 
         if (!string.IsNullOrWhiteSpace(query.Status) &&
