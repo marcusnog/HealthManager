@@ -137,14 +137,18 @@ ClinicalEntry:
     - DigitalMock is a simulation mode, never a signature state
 
 ClinicSubscription:
-  scope: "Worker only, for local trials matching platform_subscriptions.local_trial_expiration."
+  scope: "Local trials matching platform_subscriptions.local_trial_expiration. The Worker cancels and PlatformAdmin may extend or reactivate per manual_trials."
   states:
     trialing:
       transitions:
         - to: canceled
           guard: "cancelAtPeriodEnd is true and currentPeriodEnd is present and <= current UTC time."
           effects: "Clear cancelAtPeriodEnd, rotate revision and update updatedAt. Preserve currentPeriodEnd, clinic, plan, cycle and creation timestamp."
+        - to: trialing
+          guard: "PlatformAdmin extends before the end or reactivates at or after the end, with matching revision."
     canceled:
-      transitions: []
+      transitions:
+        - to: trialing
+          guard: "PlatformAdmin reactivates at or after the recorded trial end, with matching revision."
   invariant:
-    - "Ignore all other statuses. Repeated or concurrent runs do not change an already canceled record."
+    - "Manual changes keep a finite end, cancelAtPeriodEnd true and a new revision. The Worker ignores canceled records."

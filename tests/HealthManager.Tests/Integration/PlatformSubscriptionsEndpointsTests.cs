@@ -198,7 +198,7 @@ public sealed class PlatformSubscriptionsEndpointsTests
 
         await factory.WithDbContextAsync(async db =>
         {
-            var service = new PlatformSubscriptionsService(db, new FakeTenantProvider(SeedClinic, UserRole.Admin));
+            var service = new PlatformSubscriptionsService(db, new FakeTenantProvider(SeedClinic, UserRole.Admin), TimeProvider.System);
             await Assert.ThrowsAsync<ForbiddenAccessException>(() => service.ListAsync(null, 1, 20, default));
         });
     }

@@ -9,6 +9,11 @@ namespace HealthManager.Api.Controllers;
 [Route("platform/subscriptions")]
 public sealed class PlatformSubscriptionsController(PlatformSubscriptionsService service) : ControllerBase
 {
+    [HttpPost("{id:guid}/trial", Name = "ManageLocalTrial")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<ActionResult<LocalTrialResult>> ManageTrial(Guid id, [FromBody] ManageLocalTrialRequest request, CancellationToken ct)
+        => Ok(await service.ManageTrialAsync(id, request, ct));
+
     [HttpGet(Name = "ListPlatformSubscriptions")]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public async Task<ActionResult<PlatformSubscriptionsResponse>> List(

@@ -10,6 +10,63 @@
     }
   ],
   "paths": {
+    "/platform/subscriptions/{id}/trial": {
+      "post": {
+        "tags": [
+          "PlatformSubscriptions"
+        ],
+        "operationId": "ManageLocalTrial",
+        "description": "PlatformAdmin only. Extend a current local trial or reopen an expired one without billing.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManageLocalTrialRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated local trial",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalTrialResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid action, revision or days"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "PlatformAdmin only"
+          },
+          "404": {
+            "description": "Local subscription unavailable"
+          },
+          "409": {
+            "description": "Trial changed or action no longer applicable"
+          }
+        }
+      }
+    },
     "/platform/subscriptions": {
       "get": {
         "operationId": "ListPlatformSubscriptions",
@@ -4467,6 +4524,69 @@
             "paymentIssueCount": { "type": "integer", "format": "int32" }
           }
         },
+        "LocalTrialManagement": {
+          "type": "object",
+          "nullable": true,
+          "required": [
+            "action",
+            "revision",
+            "checkedAt"
+          ],
+          "properties": {
+            "action": {
+              "type": "string",
+              "description": "extend or reactivate"
+            },
+            "revision": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "checkedAt": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        },
+        "ManageLocalTrialRequest": {
+          "type": "object",
+          "required": [
+            "action",
+            "revision",
+            "days"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": [
+                "extend",
+                "reactivate"
+              ]
+            },
+            "revision": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "days": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 1,
+              "maximum": 365
+            }
+          }
+        },
+        "LocalTrialResult": {
+          "type": "object",
+          "required": [
+            "currentPeriodEnd"
+          ],
+          "properties": {
+            "currentPeriodEnd": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        },
         "PlatformSubscriptionItem": {
           "type": "object",
           "required": ["id", "stage", "recordedAt", "plan", "cycle", "status", "clinicName", "maskedEmail", "currentPeriodEnd", "cancelAtPeriodEnd", "invitationStatus"],
@@ -4484,6 +4604,7 @@
             "invitationStatus": { "type": "string", "nullable": true },
             "signupCreatedAt": { "type": "string", "format": "date-time", "nullable": true, "description": "Stored signup creation timestamp for pending rows; null for registered rows." },
             "invitationSentAt": { "type": "string", "format": "date-time", "nullable": true, "description": "Last successful recorded invitation send for pending rows; does not guarantee email delivery. Null when absent or registered." },
+            "trialManagement": { "$ref": "#/components/schemas/LocalTrialManagement" },
             "invitationExpiresAt": { "type": "string", "format": "date-time", "nullable": true, "description": "Stored invitation expiration timestamp for pending rows; null when absent or registered." }
           }
         },
