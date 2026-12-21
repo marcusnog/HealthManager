@@ -32,11 +32,16 @@ public sealed class WhatsAppPostgreSqlTests
         await using var db = new AppDbContext(options);
         try
         {
-            var migrations = db.Database.GetMigrations().ToArray();
-            await db.GetService<IMigrator>().MigrateAsync(migrations[^2]);
+            // Seed duplicates before WhatsAppAtendimentoReliability, regardless of later migrations.
+            await db.GetService<IMigrator>().MigrateAsync("20261009145458_OptionalPatientIdentification");
             var clinic = Guid.NewGuid();
-            db.Clinics.Add(new Clinic { Id = clinic, Name = "Teste", Slug = clinic.ToString() });
-            await db.SaveChangesAsync();
+            // Use the historical schema here. The current Clinic model also has newer columns.
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO "Clinics" ("Id", "Name", "Slug", "Status", "Timezone", "BusinessHoursJson",
+                    "DefaultAppointmentMinutes", "CreatedAt", "UpdatedAt")
+                VALUES ({clinic}, 'Teste', {clinic.ToString()}, {(int)ClinicStatus.Active}, 'America/Sao_Paulo',
+                    '[]', 30, now(), now());
+                """);
             for (var i = 0; i < 2; i++)
                 await db.Database.ExecuteSqlInterpolatedAsync($"""
                     INSERT INTO "WhatsAppMessages" ("Id", "ClinicId", "Phone", "Message", "Status", "Direction", "ProviderMessageId", "CreatedAt", "UpdatedAt")

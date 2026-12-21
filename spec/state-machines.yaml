@@ -136,6 +136,13 @@ ClinicalEntry:
     - No entry writes when the clinical record is Finalized
     - DigitalMock is a simulation mode, never a signature state
 
+TrialReminderDelivery:
+  initial: claimed
+  transitions:
+    - "Claim a currently eligible reminder before SMTP, increment attempts and rotate the concurrency revision."
+    - "On SMTP acceptance set sentAt. On failure defer nextAttemptAt. A crashed claim is eligible after its lease expires."
+    - "Stop on success, ineligibility, a changed trial end, a closed window or five attempts."
+
 ClinicSubscription:
   scope: "Local trials matching platform_subscriptions.local_trial_expiration. The Worker cancels and PlatformAdmin may extend or reactivate per manual_trials."
   states:

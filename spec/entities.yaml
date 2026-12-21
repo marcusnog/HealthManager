@@ -488,6 +488,19 @@
   consumedAt: DateTimeOffset?
   revision: Guid (concurrency token)
 
+- TrialReminderDelivery:
+  id: Guid
+  clinicId: Guid (required)
+  subscriptionId: Guid
+  userId: Guid
+  trialEndsAt: DateTimeOffset
+  daysBefore: int (7|3|1)
+  attempts: int
+  nextAttemptAt: DateTimeOffset (lease or retry time)
+  sentAt: DateTimeOffset?
+  revision: Guid (concurrency token)
+  unique: [subscriptionId, trialEndsAt, daysBefore, userId]
+
 - ClinicSubscription:
   id: Guid
   clinicId: Guid (unique FK Clinic)

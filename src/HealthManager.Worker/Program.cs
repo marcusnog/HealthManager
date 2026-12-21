@@ -16,6 +16,10 @@ builder.Services.AddHostedService<OutboxWorker>();
 builder.Services.AddHostedService<PaymentStatusWorker>();
 builder.Services.AddScoped<LocalTrialExpirationProcessor>();
 builder.Services.AddHostedService<LocalTrialExpirationWorker>();
+builder.Services.AddSingleton(builder.Configuration.GetSection("TrialReminders").Get<TrialReminderOptions>() ?? new());
+builder.Services.AddSingleton<ITrialReminderMailer, TrialReminderMailer>();
+builder.Services.AddScoped<TrialReminderProcessor>();
+builder.Services.AddHostedService<TrialReminderWorker>();
 
 builder.Logging.AddConsole();
 
