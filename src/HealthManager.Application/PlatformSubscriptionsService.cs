@@ -13,16 +13,28 @@ public sealed record PlatformSubscriptionItem(
     string? MaskedEmail,
     DateTimeOffset? CurrentPeriodEnd,
     bool CancelAtPeriodEnd,
-    string? InvitationStatus);
+    string? InvitationStatus,
+    DateTimeOffset? SignupCreatedAt = null,
+    DateTimeOffset? InvitationSentAt = null,
+    DateTimeOffset? InvitationExpiresAt = null);
 
-public sealed record PlatformSubscriptionsResponse(IReadOnlyList<PlatformSubscriptionItem> Items, int TotalCount, int Page, int PageSize);
+public sealed record PlatformSubscriptionsSummary(int ActiveCount, int PendingRegistrationCount, int PaymentIssueCount);
+
+public sealed record PlatformSubscriptionsResponse(IReadOnlyList<PlatformSubscriptionItem> Items, int TotalCount, int Page, int PageSize, PlatformSubscriptionsSummary Summary);
 
 public sealed class PlatformSubscriptionsService(IApplicationDbContext db, ITenantProvider tenant)
 {
-    public async Task<PlatformSubscriptionsResponse> ListAsync(string? stage, int page, int pageSize, CancellationToken ct)
+    private static readonly string[] KnownStripeStatuses = ["active", "past_due", "canceled", "unpaid", "incomplete", "incomplete_expired", "trialing", "paused"];
+
+    public async Task<PlatformSubscriptionsResponse> ListAsync(string? stage, int page, int pageSize, CancellationToken ct,
+        string? search = null, string? plan = null, string? status = null, string? cycle = null)
     {
         if (!tenant.IsPlatformAdmin) throw new ForbiddenAccessException();
-        if (stage is not (null or "pending" or "registered") || page < 1 || pageSize is < 1 or > 100)
+        search = search?.Trim();
+        if (stage is not (null or "pending" or "registered") || page < 1 || pageSize is < 1 or > 100 ||
+            search?.Length > 100 || plan is not (null or "essencial" or "profissional" or "clinica") ||
+            cycle is not (null or "monthly" or "annual") ||
+            (status is not (null or "unknown") && !KnownStripeStatuses.Contains(status)))
             throw new InvalidOperationException("Filtro ou paginação inválidos.");
 
         var pending = db.PendingSubscriptionSignups.AsNoTracking()
@@ -40,7 +52,8 @@ public sealed class PlatformSubscriptionsService(IApplicationDbContext db, ITena
                 CurrentPeriodEnd = (DateTimeOffset?)null,
                 CancelAtPeriodEnd = false,
                 x.InvitationExpiresAt,
-                x.InvitationSentAt
+                x.InvitationSentAt,
+                SignupCreatedAt = (DateTimeOffset?)x.CreatedAt
             });
         var registered = from subscription in db.ClinicSubscriptions.AsNoTracking()
                          join clinic in db.Clinics.AsNoTracking() on subscription.ClinicId equals (Guid?)clinic.Id
@@ -57,7 +70,8 @@ public sealed class PlatformSubscriptionsService(IApplicationDbContext db, ITena
                              subscription.CurrentPeriodEnd,
                              subscription.CancelAtPeriodEnd,
                              InvitationExpiresAt = (DateTimeOffset?)null,
-                             InvitationSentAt = (DateTimeOffset?)null
+                             InvitationSentAt = (DateTimeOffset?)null,
+                             SignupCreatedAt = (DateTimeOffset?)null
                          };
 
         var query = stage switch
@@ -66,9 +80,27 @@ public sealed class PlatformSubscriptionsService(IApplicationDbContext db, ITena
             "registered" => registered,
             _ => pending.Concat(registered)
         };
-        var totalCount = await query.CountAsync(ct);
+        if (!string.IsNullOrEmpty(search))
+        {
+            var normalizedSearch = search.ToLowerInvariant();
+            query = query.Where(x => x.Stage == "registered" && x.ClinicName != null && x.ClinicName.ToLower().Contains(normalizedSearch));
+        }
+        if (plan != null) query = query.Where(x => x.Plan == plan);
+        if (cycle != null) query = query.Where(x => x.Cycle == cycle);
+        if (status == "unknown") query = query.Where(x => x.Status == null || !KnownStripeStatuses.Contains(x.Status));
+        else if (status != null) query = query.Where(x => x.Status == status);
+
+        var counts = await query.GroupBy(_ => 1).Select(group => new
+        {
+            TotalCount = group.Count(),
+            ActiveCount = group.Count(x => x.Status == "active"),
+            PendingRegistrationCount = group.Count(x => x.Stage == "pending"),
+            PaymentIssueCount = group.Count(x => x.Status == "past_due" || x.Status == "unpaid")
+        }).SingleOrDefaultAsync(ct);
+        var totalCount = counts?.TotalCount ?? 0;
+        var summary = new PlatformSubscriptionsSummary(counts?.ActiveCount ?? 0, counts?.PendingRegistrationCount ?? 0, counts?.PaymentIssueCount ?? 0);
         var offset = (long)(page - 1) * pageSize;
-        if (offset >= totalCount) return new([], totalCount, page, pageSize);
+        if (offset >= totalCount) return new([], totalCount, page, pageSize, summary);
 
         var rows = await query.OrderByDescending(x => x.RecordedAt).ThenBy(x => x.Id).ThenBy(x => x.Stage)
             .Skip((int)offset).Take(pageSize).ToListAsync(ct);
@@ -76,13 +108,12 @@ public sealed class PlatformSubscriptionsService(IApplicationDbContext db, ITena
         var items = rows.Select(x => new PlatformSubscriptionItem(
             x.Id, x.Stage, x.RecordedAt, x.Plan, x.Cycle, KnownStatus(x.Status), x.ClinicName, MaskEmail(x.Email),
             x.CurrentPeriodEnd, x.CancelAtPeriodEnd,
-            x.Stage == "pending" ? InvitationStatus(x.InvitationExpiresAt, x.InvitationSentAt, now) : null)).ToList();
-        return new(items, totalCount, page, pageSize);
+            x.Stage == "pending" ? InvitationStatus(x.InvitationExpiresAt, x.InvitationSentAt, now) : null,
+            x.SignupCreatedAt, x.InvitationSentAt, x.InvitationExpiresAt)).ToList();
+        return new(items, totalCount, page, pageSize, summary);
     }
 
-    private static string KnownStatus(string? status) => status is
-        "active" or "past_due" or "canceled" or "unpaid" or "incomplete" or "incomplete_expired" or "trialing" or "paused"
-        ? status : "unknown";
+    private static string KnownStatus(string? status) => status != null && KnownStripeStatuses.Contains(status) ? status : "unknown";
 
     private static string InvitationStatus(DateTimeOffset? expiresAt, DateTimeOffset? sentAt, DateTimeOffset now)
     {
