@@ -135,3 +135,16 @@ ClinicalEntry:
     - Append-only; corrections create a new entry linked by correctsEntryId
     - No entry writes when the clinical record is Finalized
     - DigitalMock is a simulation mode, never a signature state
+
+ClinicSubscription:
+  scope: "Worker only, for local trials matching platform_subscriptions.local_trial_expiration."
+  states:
+    trialing:
+      transitions:
+        - to: canceled
+          guard: "cancelAtPeriodEnd is true and currentPeriodEnd is present and <= current UTC time."
+          effects: "Clear cancelAtPeriodEnd, rotate revision and update updatedAt. Preserve currentPeriodEnd, clinic, plan, cycle and creation timestamp."
+    canceled:
+      transitions: []
+  invariant:
+    - "Ignore all other statuses. Repeated or concurrent runs do not change an already canceled record."
