@@ -1,6 +1,16 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using HealthManager.Domain;
 using Microsoft.EntityFrameworkCore;
 
 namespace HealthManager.Application;
+
+public sealed record LocalTrialManagement(string Action, Guid Revision, DateTimeOffset CheckedAt);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record ManageLocalTrialRequest(string Action, int Days, Guid Revision);
+
+public sealed record LocalTrialResult(DateTimeOffset CurrentPeriodEnd);
 
 public sealed record PlatformSubscriptionItem(
     Guid Id,
@@ -16,13 +26,14 @@ public sealed record PlatformSubscriptionItem(
     string? InvitationStatus,
     DateTimeOffset? SignupCreatedAt = null,
     DateTimeOffset? InvitationSentAt = null,
-    DateTimeOffset? InvitationExpiresAt = null);
+    DateTimeOffset? InvitationExpiresAt = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LocalTrialManagement? TrialManagement = null);
 
 public sealed record PlatformSubscriptionsSummary(int ActiveCount, int PendingRegistrationCount, int PaymentIssueCount);
 
 public sealed record PlatformSubscriptionsResponse(IReadOnlyList<PlatformSubscriptionItem> Items, int TotalCount, int Page, int PageSize, PlatformSubscriptionsSummary Summary);
 
-public sealed class PlatformSubscriptionsService(IApplicationDbContext db, ITenantProvider tenant)
+public sealed class PlatformSubscriptionsService(IApplicationDbContext db, ITenantProvider tenant, TimeProvider clock)
 {
     private static readonly string[] KnownStripeStatuses = ["active", "past_due", "canceled", "unpaid", "incomplete", "incomplete_expired", "trialing", "paused"];
 
@@ -104,13 +115,68 @@ public sealed class PlatformSubscriptionsService(IApplicationDbContext db, ITena
 
         var rows = await query.OrderByDescending(x => x.RecordedAt).ThenBy(x => x.Id).ThenBy(x => x.Stage)
             .Skip((int)offset).Take(pageSize).ToListAsync(ct);
-        var now = DateTimeOffset.UtcNow;
+        var now = clock.GetUtcNow();
+        var candidates = rows.Where(x => x.Stage == "registered" && x.Status is "trialing" or "canceled")
+            .Select(x => x.Id).ToArray();
+        var local = candidates.Length == 0 ? null : await db.ClinicSubscriptions.AsNoTracking().LocalTrials()
+            .Where(s => candidates.Contains(s.Id))
+            .Select(s => new { s.Id, s.Revision, s.Status, s.CurrentPeriodEnd })
+            .ToDictionaryAsync(s => s.Id, ct);
+
+        LocalTrialManagement? ForRow(Guid id, string? status, DateTimeOffset? end)
+        {
+            if (local is null || !local.TryGetValue(id, out var trial) || trial.Status != status || trial.CurrentPeriodEnd != end)
+                return null;
+            return Management(trial.Revision, status, end, now);
+        }
         var items = rows.Select(x => new PlatformSubscriptionItem(
             x.Id, x.Stage, x.RecordedAt, x.Plan, x.Cycle, KnownStatus(x.Status), x.ClinicName, MaskEmail(x.Email),
             x.CurrentPeriodEnd, x.CancelAtPeriodEnd,
             x.Stage == "pending" ? InvitationStatus(x.InvitationExpiresAt, x.InvitationSentAt, now) : null,
-            x.SignupCreatedAt, x.InvitationSentAt, x.InvitationExpiresAt)).ToList();
+            x.SignupCreatedAt, x.InvitationSentAt, x.InvitationExpiresAt,
+            x.Stage == "registered" ? ForRow(x.Id, x.Status, x.CurrentPeriodEnd) : null)).ToList();
         return new(items, totalCount, page, pageSize, summary);
+    }
+
+    private static LocalTrialManagement? Management(Guid? revision, string? status, DateTimeOffset? end, DateTimeOffset now)
+    {
+        if (revision is not Guid version || version == Guid.Empty || end is null) return null;
+        if (end <= now && status is "canceled" or "trialing") return new("reactivate", version, now);
+        if (end > now && status == "trialing") return new("extend", version, now);
+        return null;
+    }
+
+    public async Task<LocalTrialResult> ManageTrialAsync(Guid id, ManageLocalTrialRequest request, CancellationToken ct)
+    {
+        if (!tenant.IsPlatformAdmin || tenant.UserId is not Guid actor || actor == Guid.Empty)
+            throw new ForbiddenAccessException();
+        if (request.Days is < 1 or > 365 || request.Revision == Guid.Empty || request.Action is not ("extend" or "reactivate"))
+            throw new InvalidOperationException("Informe uma ação válida, a versão atual e um prazo de 1 a 365 dias.");
+
+        var trial = await db.ClinicSubscriptions.LocalTrials()
+            .SingleOrDefaultAsync(s => s.Id == id && db.Clinics.Any(c => c.Id == s.ClinicId), ct)
+            ?? throw new KeyNotFoundException("Teste local não encontrado.");
+        var now = clock.GetUtcNow();
+        var previousEnd = trial.CurrentPeriodEnd;
+        var previousStatus = trial.Status;
+        var allowed = Management(trial.Revision, previousStatus, previousEnd, now);
+        if (allowed is null || allowed.Revision != request.Revision || allowed.Action != request.Action)
+            throw new DbUpdateConcurrencyException("Atualize a assinatura antes de continuar.");
+
+        var start = allowed.Action == "extend" ? previousEnd!.Value : now;
+        var newEnd = start.AddDays(request.Days);
+        trial.CurrentPeriodEnd = newEnd;
+        trial.Status = "trialing";
+        trial.CancelAtPeriodEnd = true;
+        trial.Revision = Guid.NewGuid();
+        db.AuditLogs.Add(new AuditLog
+        {
+            ClinicId = trial.ClinicId, UserId = actor, EntityName = nameof(ClinicSubscription), EntityId = trial.Id,
+            Action = allowed.Action == "extend" ? "trial.extended" : "trial.reactivated",
+            PayloadJson = JsonSerializer.Serialize(new { days = request.Days, previousStatus, previousEnd, newEnd })
+        });
+        await db.SaveChangesAsync(ct);
+        return new LocalTrialResult(newEnd);
     }
 
     private static string KnownStatus(string? status) => status != null && KnownStripeStatuses.Contains(status) ? status : "unknown";
