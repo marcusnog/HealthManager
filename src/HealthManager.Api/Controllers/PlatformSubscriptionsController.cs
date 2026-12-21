@@ -15,13 +15,17 @@ public sealed class PlatformSubscriptionsController(PlatformSubscriptionsService
         CancellationToken ct,
         [FromQuery] string? stage = null,
         [FromQuery] int page = 1,
-        [FromQuery] int pageSize = 20)
+        [FromQuery] int pageSize = 20,
+        [FromQuery] string? search = null,
+        [FromQuery] string? plan = null,
+        [FromQuery] string? status = null,
+        [FromQuery] string? cycle = null)
     {
-        foreach (var name in new[] { "stage", "page", "pageSize" })
+        foreach (var name in new[] { "stage", "page", "pageSize", "search", "plan", "status", "cycle" })
         {
-            if (Request.Query.TryGetValue(name, out var values) && (values.Count != 1 || string.IsNullOrWhiteSpace(values[0])))
+            if (Request.Query.TryGetValue(name, out var values) && (values.Count != 1 || (name != "search" && string.IsNullOrWhiteSpace(values[0]))))
                 return BadRequest(new ProblemDetails { Status = StatusCodes.Status400BadRequest, Detail = "Filtro ou paginação inválidos." });
         }
-        return await service.ListAsync(stage, page, pageSize, ct);
+        return await service.ListAsync(stage, page, pageSize, ct, search, plan, status, cycle);
     }
 }

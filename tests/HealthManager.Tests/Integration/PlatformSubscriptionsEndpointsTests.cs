@@ -33,21 +33,32 @@ public sealed class PlatformSubscriptionsEndpointsTests
         response.Headers.CacheControl!.NoStore.Should().BeTrue();
         var result = (await response.Content.ReadFromJsonAsync<PlatformSubscriptionsResponse>())!;
         result.TotalCount.Should().Be(5);
+        result.Summary.Should().Be(new PlatformSubscriptionsSummary(2, 3, 1));
         result.Page.Should().Be(1);
         result.PageSize.Should().Be(20);
         result.Items.Select(x => x.Id).Should().Equal(PendingSent, RegisteredActive, PendingUnsent, PendingExpired, RegisteredCanceled);
 
-        result.Items[0].Should().Be(new PlatformSubscriptionItem(PendingSent, "pending", tie, "essencial", "monthly", "active", null, "s***@e***", null, false, "sent"));
+        result.Items[0].Should().Be(new PlatformSubscriptionItem(PendingSent, "pending", tie, "essencial", "monthly", "active", null, "s***@e***", null, false, "sent",
+            tie.AddHours(-1), tie.AddMinutes(1), tie.AddHours(23).AddMinutes(5)));
         result.Items[1].Should().Be(new PlatformSubscriptionItem(RegisteredActive, "registered", tie, "profissional", "annual", "active", "Clínica Teste Plataforma", null, periodEnd, true, null));
         result.Items[2].Status.Should().Be("unknown");
         result.Items[2].InvitationStatus.Should().Be("pending");
+        result.Items[2].SignupCreatedAt.Should().Be(tie.AddHours(-2));
+        result.Items[2].InvitationSentAt.Should().BeNull();
+        result.Items[2].InvitationExpiresAt.Should().BeNull();
         result.Items[3].Status.Should().Be("past_due");
         result.Items[3].InvitationStatus.Should().Be("expired");
+        result.Items[3].SignupCreatedAt.Should().Be(tie.AddHours(-26));
+        result.Items[3].InvitationSentAt.Should().Be(tie.AddMinutes(5).AddHours(-25));
+        result.Items[3].InvitationExpiresAt.Should().Be(tie.AddMinutes(5).AddHours(-1));
         result.Items[4].Stage.Should().Be("registered");
         result.Items[4].ClinicName.Should().Be("Clinica Nebula");
         result.Items[4].Status.Should().Be("canceled");
         result.Items[4].MaskedEmail.Should().BeNull();
         result.Items[4].InvitationStatus.Should().BeNull();
+        result.Items[4].SignupCreatedAt.Should().BeNull();
+        result.Items[4].InvitationSentAt.Should().BeNull();
+        result.Items[4].InvitationExpiresAt.Should().BeNull();
 
         var json = await response.Content.ReadAsStringAsync();
         json.Should().NotContain("@example.invalid").And.NotContain("fixture-provider").And.NotContain("fixture-digest");
@@ -57,7 +68,8 @@ public sealed class PlatformSubscriptionsEndpointsTests
             item.EnumerateObject().Select(x => x.Name).Should().BeEquivalentTo(new[]
             {
                 "id", "stage", "recordedAt", "plan", "cycle", "status", "clinicName", "maskedEmail",
-                "currentPeriodEnd", "cancelAtPeriodEnd", "invitationStatus"
+                "currentPeriodEnd", "cancelAtPeriodEnd", "invitationStatus", "signupCreatedAt",
+                "invitationSentAt", "invitationExpiresAt"
             });
         }
     }
@@ -78,6 +90,11 @@ public sealed class PlatformSubscriptionsEndpointsTests
         second.PageSize.Should().Be(2);
         first.Items.Select(x => x.Id).Should().Equal(PendingSent, RegisteredActive);
         second.Items.Select(x => x.Id).Should().Equal(PendingUnsent, PendingExpired);
+        second.Items[0].SignupCreatedAt.Should().NotBeNull();
+        second.Items[0].InvitationSentAt.Should().BeNull();
+        second.Items[0].InvitationExpiresAt.Should().BeNull();
+        second.Items[1].InvitationSentAt.Should().NotBeNull();
+        second.Items[1].InvitationExpiresAt.Should().NotBeNull();
         third.Items.Select(x => x.Id).Should().Equal(RegisteredCanceled);
 
         var pending = (await platform.GetFromJsonAsync<PlatformSubscriptionsResponse>(Route + "?stage=pending&page=2&pageSize=1"))!;
@@ -86,12 +103,73 @@ public sealed class PlatformSubscriptionsEndpointsTests
         var registered = (await platform.GetFromJsonAsync<PlatformSubscriptionsResponse>(Route + "?stage=registered"))!;
         registered.TotalCount.Should().Be(2);
         registered.Items.Select(x => x.Id).Should().Equal(RegisteredActive, RegisteredCanceled);
+        registered.Items.Should().OnlyContain(x => x.SignupCreatedAt == null && x.InvitationSentAt == null && x.InvitationExpiresAt == null);
         var distant = (await platform.GetFromJsonAsync<PlatformSubscriptionsResponse>(Route + "?page=2147483647&pageSize=100"))!;
         distant.TotalCount.Should().Be(5);
         distant.Items.Should().BeEmpty();
+        distant.Summary.Should().Be(first.Summary);
 
         foreach (var query in new[] { "?stage=unknown", "?stage=Pending", "?stage=", "?stage=pending&stage=registered", "?page=0", "?page=-1", "?page=abc", "?pageSize=0", "?pageSize=101" })
             (await platform.GetAsync(Route + query)).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task PlatformInventoryCombinesFiltersAndSummarizesAllMatchingRowsBeforePagination()
+    {
+        await using var factory = new ApiTestFactory();
+        await SeedAsync(factory);
+        await factory.WithDbContextAsync(async db =>
+        {
+            var other = await db.ClinicSubscriptions.IgnoreQueryFilters().SingleAsync(x => x.Id == RegisteredCanceled);
+            other.Status = "unpaid";
+            var clinic = await db.Clinics.IgnoreQueryFilters().SingleAsync(x => x.Id == OtherClinic);
+            clinic.Name = "Clinica Nebula %_";
+            await db.SaveChangesAsync();
+        });
+        using var platform = await factory.CreateAuthenticatedClientAsync("platform@healthmanager.local", Password);
+
+        async Task<PlatformSubscriptionsResponse> Find(string query) =>
+            (await platform.GetFromJsonAsync<PlatformSubscriptionsResponse>(Route + query))!;
+
+        var active = await Find("?stage=registered&plan=profissional&cycle=annual&status=active&search=%20tEsTe%20pLaTaFoRmA%20");
+        active.Items.Select(x => x.Id).Should().Equal(RegisteredActive);
+        active.Summary.Should().Be(new PlatformSubscriptionsSummary(1, 0, 0));
+
+        var filtered = await Find("?plan=essencial&cycle=monthly&pageSize=1");
+        filtered.Items.Select(x => x.Id).Should().Equal(PendingSent);
+        filtered.TotalCount.Should().Be(3);
+        filtered.Summary.Should().Be(new PlatformSubscriptionsSummary(1, 3, 1));
+        (await Find("?plan=essencial&cycle=monthly&pageSize=1&page=4")).Summary.Should().Be(filtered.Summary);
+
+        var unknown = await Find("?status=unknown");
+        unknown.Items.Select(x => x.Id).Should().Equal(PendingUnsent);
+        unknown.Summary.Should().Be(new PlatformSubscriptionsSummary(0, 1, 0));
+        (await Find("?status=past_due")).Summary.Should().Be(new PlatformSubscriptionsSummary(0, 1, 1));
+        (await Find("?status=unpaid")).Summary.Should().Be(new PlatformSubscriptionsSummary(0, 0, 1));
+        (await Find("?search=%25_")).Items.Select(x => x.Id).Should().Equal(RegisteredCanceled);
+        (await Find("?search=%20%20")).TotalCount.Should().Be(5);
+
+        foreach (var query in new[] { "?search=sent-sensitive", "?search=admin-sensitive", "?search=example.invalid", "?search=%25Teste", "?search=Te_te", "?stage=pending&search=Teste", "?plan=essencial&cycle=annual" })
+        {
+            var result = await Find(query);
+            result.Items.Should().BeEmpty();
+            result.TotalCount.Should().Be(0);
+            result.Summary.Should().Be(new PlatformSubscriptionsSummary(0, 0, 0));
+        }
+
+        foreach (var query in new[] { "?plan=other", "?plan=", "?status=paid", "?status=", "?cycle=year", "?cycle=", "?search=a&search=b", "?plan=essencial&plan=clinica", "?status=active&status=unpaid", "?cycle=annual&cycle=monthly", "?search=" + new string('x', 101) })
+            (await platform.GetAsync(Route + query)).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        await factory.WithDbContextAsync(async db =>
+        {
+            var subscription = await db.ClinicSubscriptions.IgnoreQueryFilters().SingleAsync(x => x.Id == RegisteredCanceled);
+            subscription.Status = "future_provider_status";
+            await db.SaveChangesAsync();
+        });
+        var unknownStatuses = await Find("?status=unknown");
+        unknownStatuses.Items.Select(x => x.Id).Should().Equal(PendingUnsent, RegisteredCanceled);
+        unknownStatuses.Items.Should().OnlyContain(x => x.Status == "unknown");
+        unknownStatuses.Summary.Should().Be(new PlatformSubscriptionsSummary(0, 1, 0));
     }
 
     [Fact]
@@ -165,6 +243,9 @@ public sealed class PlatformSubscriptionsEndpointsTests
             var linkToDeletedClinic = NewSubscription(Guid.NewGuid(), deletedClinic.Id, "active");
             db.ClinicSubscriptions.AddRange(active, canceled, deletedLink, linkToDeletedClinic);
             await db.SaveChangesAsync();
+            sent.CreatedAt = tie.AddHours(-1);
+            unsent.CreatedAt = tie.AddHours(-2);
+            expired.CreatedAt = tie.AddHours(-26);
             active.CreatedAt = tie;
             canceled.CreatedAt = tie.AddMinutes(-3);
             await db.SaveChangesAsync();

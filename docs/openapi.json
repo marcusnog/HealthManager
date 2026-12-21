@@ -48,6 +48,31 @@
               "maximum": 100,
               "default": 20
             }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "description": "Literal case-insensitive clinic name substring, trimmed (maximum 100 characters after trimming)",
+            "schema": { "type": "string", "maxLength": 100 }
+          },
+          {
+            "name": "plan",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string", "enum": ["essencial", "profissional", "clinica"] }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string", "enum": ["active", "past_due", "canceled", "unpaid", "incomplete", "incomplete_expired", "trialing", "paused", "unknown"] }
+          },
+          {
+            "name": "cycle",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string", "enum": ["monthly", "annual"] }
           }
         ],
         "responses": {
@@ -62,7 +87,7 @@
             }
           },
           "400": {
-            "description": "Invalid stage or pagination"
+            "description": "Invalid filters or pagination"
           },
           "401": {
             "description": "Unauthorized"
@@ -4400,7 +4425,7 @@
       "schemas": {
         "PlatformSubscriptionsResponse": {
           "type": "object",
-          "required": ["items", "totalCount", "page", "pageSize"],
+          "required": ["items", "totalCount", "page", "pageSize", "summary"],
           "properties": {
             "items": {
               "type": "array",
@@ -4408,7 +4433,18 @@
             },
             "totalCount": { "type": "integer", "format": "int32" },
             "page": { "type": "integer", "format": "int32" },
-            "pageSize": { "type": "integer", "format": "int32" }
+            "pageSize": { "type": "integer", "format": "int32" },
+            "summary": { "$ref": "#/components/schemas/PlatformSubscriptionsSummary" }
+          }
+        },
+        "PlatformSubscriptionsSummary": {
+          "type": "object",
+          "description": "Counts after all filters, before pagination",
+          "required": ["activeCount", "pendingRegistrationCount", "paymentIssueCount"],
+          "properties": {
+            "activeCount": { "type": "integer", "format": "int32" },
+            "pendingRegistrationCount": { "type": "integer", "format": "int32" },
+            "paymentIssueCount": { "type": "integer", "format": "int32" }
           }
         },
         "PlatformSubscriptionItem": {
@@ -4417,7 +4453,7 @@
           "properties": {
             "id": { "type": "string", "format": "uuid" },
             "stage": { "type": "string" },
-            "recordedAt": { "type": "string", "format": "date-time" },
+            "recordedAt": { "type": "string", "format": "date-time", "description": "Recorded payment timestamp for pending rows (signup creation fallback), or subscription creation timestamp for registered rows." },
             "plan": { "type": "string" },
             "cycle": { "type": "string" },
             "status": { "type": "string" },
@@ -4425,7 +4461,10 @@
             "maskedEmail": { "type": "string", "nullable": true },
             "currentPeriodEnd": { "type": "string", "format": "date-time", "nullable": true },
             "cancelAtPeriodEnd": { "type": "boolean" },
-            "invitationStatus": { "type": "string", "nullable": true }
+            "invitationStatus": { "type": "string", "nullable": true },
+            "signupCreatedAt": { "type": "string", "format": "date-time", "nullable": true, "description": "Stored signup creation timestamp for pending rows; null for registered rows." },
+            "invitationSentAt": { "type": "string", "format": "date-time", "nullable": true, "description": "Last successful recorded invitation send for pending rows; does not guarantee email delivery. Null when absent or registered." },
+            "invitationExpiresAt": { "type": "string", "format": "date-time", "nullable": true, "description": "Stored invitation expiration timestamp for pending rows; null when absent or registered." }
           }
         },
       "DeleteReceivableRequest": {
