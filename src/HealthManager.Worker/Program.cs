@@ -14,6 +14,8 @@ builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration, builder.Environment);
 builder.Services.AddHostedService<OutboxWorker>();
 builder.Services.AddHostedService<PaymentStatusWorker>();
+builder.Services.AddScoped<LocalTrialExpirationProcessor>();
+builder.Services.AddHostedService<LocalTrialExpirationWorker>();
 
 builder.Logging.AddConsole();
 
