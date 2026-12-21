@@ -41,6 +41,8 @@ public interface IApplicationDbContext
     DbSet<ClinicalEntry> ClinicalEntries { get; }
     DbSet<PatientCareRecord> PatientCareRecords { get; }
     DbSet<ReportSourceRecord> ReportSourceRecords { get; }
+    DbSet<PendingSubscriptionSignup> PendingSubscriptionSignups { get; }
+    DbSet<ClinicSubscription> ClinicSubscriptions { get; }
     DbSet<Clinic> Clinics { get; }
     DbSet<User> Users { get; }
     DbSet<Patient> Patients { get; }
