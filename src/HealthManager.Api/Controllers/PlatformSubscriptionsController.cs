@@ -1,0 +1,27 @@
+using HealthManager.Application;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+
+namespace HealthManager.Api.Controllers;
+
+[ApiController]
+[Authorize(Policy = "PlatformAdminOnly")]
+[Route("platform/subscriptions")]
+public sealed class PlatformSubscriptionsController(PlatformSubscriptionsService service) : ControllerBase
+{
+    [HttpGet(Name = "ListPlatformSubscriptions")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<ActionResult<PlatformSubscriptionsResponse>> List(
+        CancellationToken ct,
+        [FromQuery] string? stage = null,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 20)
+    {
+        foreach (var name in new[] { "stage", "page", "pageSize" })
+        {
+            if (Request.Query.TryGetValue(name, out var values) && (values.Count != 1 || string.IsNullOrWhiteSpace(values[0])))
+                return BadRequest(new ProblemDetails { Status = StatusCodes.Status400BadRequest, Detail = "Filtro ou paginação inválidos." });
+        }
+        return await service.ListAsync(stage, page, pageSize, ct);
+    }
+}

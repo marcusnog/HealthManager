@@ -464,3 +464,38 @@
   date: DateOnly (local business event date)
   valuesJson: string (validated fields from the source definition)
   # Inherits timestamps and soft deletion. Clinic/source/date index supports report cohorts.
+
+- PendingSubscriptionSignup:
+  id: Guid (opaque checkout reference)
+  adminEmail: string (normalized, globally unique while open)
+  resumeAttemptDigest: string? (SHA-256 digest of optional browser nonce)
+  plan: essencial|profissional|clinica
+  cycle: monthly|annual
+  expiresAt: DateTimeOffset (unpaid reference deadline, UTC)
+  closedAt: DateTimeOffset? (unpaid expiration, terminal subscription status or completed onboarding)
+  paidAt: DateTimeOffset?
+  stripeCheckoutSessionId: string? (unique)
+  stripeCustomerId: string? (unique)
+  stripeSubscriptionId: string? (unique)
+  stripeStatus: string?
+  invitationVersion: Guid?
+  invitationExpiresAt: DateTimeOffset?
+  invitationSentAt: DateTimeOffset?
+  invitationAttempts: int
+  invitationNextAttemptAt: DateTimeOffset?
+  invitationLeaseUntil: DateTimeOffset?
+  invitationLastRequestedAt: DateTimeOffset?
+  consumedAt: DateTimeOffset?
+  revision: Guid (concurrency token)
+
+- ClinicSubscription:
+  id: Guid
+  clinicId: Guid (unique FK Clinic)
+  stripeCustomerId: string (unique)
+  stripeSubscriptionId: string (unique)
+  status: string (Stripe status)
+  plan: essencial|profissional|clinica
+  cycle: monthly|annual
+  currentPeriodEnd: DateTimeOffset?
+  cancelAtPeriodEnd: bool
+  revision: Guid (concurrency token)

@@ -15,6 +15,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ITenant
     public DbSet<ClinicalEntry> ClinicalEntries => Set<ClinicalEntry>();
     public DbSet<PatientCareRecord> PatientCareRecords => Set<PatientCareRecord>();
     public DbSet<ReportSourceRecord> ReportSourceRecords => Set<ReportSourceRecord>();
+    public DbSet<PendingSubscriptionSignup> PendingSubscriptionSignups => Set<PendingSubscriptionSignup>();
+    public DbSet<ClinicSubscription> ClinicSubscriptions => Set<ClinicSubscription>();
     public DbSet<Clinic> Clinics => Set<Clinic>();
     public DbSet<User> Users => Set<User>();
     public DbSet<Patient> Patients => Set<Patient>();
@@ -94,6 +96,32 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ITenant
         modelBuilder.Entity<ClinicalEntry>().HasOne<User>().WithMany().HasForeignKey(x => x.AuthorId).OnDelete(DeleteBehavior.Restrict);
         modelBuilder.Entity<ClinicalEntry>().HasOne<ClinicalEntry>().WithMany().HasForeignKey(x => x.CorrectsEntryId).OnDelete(DeleteBehavior.Restrict);
 
+
+        var signup = modelBuilder.Entity<PendingSubscriptionSignup>();
+        signup.HasQueryFilter(x => x.DeletedAt == null);
+        signup.HasIndex(x => x.AdminEmail).IsUnique().HasFilter("\"ClosedAt\" IS NULL");
+        signup.HasIndex(x => x.ExpiresAt);
+        signup.HasIndex(x => x.StripeCheckoutSessionId).IsUnique();
+        signup.HasIndex(x => x.StripeCustomerId).IsUnique();
+        signup.HasIndex(x => x.StripeSubscriptionId).IsUnique();
+        signup.HasIndex(x => x.InvitationNextAttemptAt);
+        signup.Property(x => x.Revision).IsConcurrencyToken();
+        signup.Property(x => x.AdminEmail).HasMaxLength(254);
+        signup.Property(x => x.ResumeAttemptDigest).HasMaxLength(64);
+        signup.Property(x => x.Plan).HasMaxLength(32);
+        signup.Property(x => x.Cycle).HasMaxLength(16);
+        signup.Property(x => x.StripeStatus).HasMaxLength(32);
+        var subscription = modelBuilder.Entity<ClinicSubscription>();
+        subscription.HasQueryFilter(x => x.DeletedAt == null && (BypassTenantFilter || x.ClinicId == TenantClinicId));
+        subscription.Property(x => x.ClinicId).IsRequired();
+        subscription.HasOne<Clinic>().WithMany().HasForeignKey(x => x.ClinicId).OnDelete(DeleteBehavior.Restrict);
+        subscription.HasIndex(x => x.ClinicId).IsUnique();
+        subscription.HasIndex(x => x.StripeSubscriptionId).IsUnique();
+        subscription.HasIndex(x => x.StripeCustomerId).IsUnique();
+        subscription.Property(x => x.Revision).IsConcurrencyToken();
+        subscription.Property(x => x.Plan).HasMaxLength(32);
+        subscription.Property(x => x.Cycle).HasMaxLength(16);
+        subscription.Property(x => x.Status).HasMaxLength(32);
 
         modelBuilder.Entity<Clinic>().HasIndex(x => x.Slug).IsUnique();
         modelBuilder.Entity<User>().HasIndex(x => x.Email).IsUnique().HasFilter("\"DeletedAt\" IS NULL");

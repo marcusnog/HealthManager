@@ -58,3 +58,6 @@ jwt:
     - "UserResponse exposes permissions: IReadOnlyList<string> alongside id/clinicId/name/email/role so the frontend can render per-screen navigation."
 
 staff_session_validation: "JWT validation reloads the active, non-deleted user by sub and verifies clinic_id before replacing role/permission claims. Patient portal tokens retain the separate portal flow."
+
+platform_subscription_auth:
+  platform: "Read-only /platform/subscriptions requires PlatformAdminOnly and verified platform role in the service; cross-clinic results expose masked emails and local records only. Existing clinic authorization and sessions are preserved."

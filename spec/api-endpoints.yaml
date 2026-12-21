@@ -228,3 +228,6 @@ Reports:
 ReportAssistant:
   GET /assistant/status: "-> { enabled } whether the report assistant is configured [ClinicAdmin]"
   POST /assistant/chat: "{ messages: [{ role: user|assistant, content }] } -> { reply, reports: [{ reportId, title, from, to, rows: ReportRow[] }], suggestions: [{ reportId, title, reason }] }; 503 when disabled, 502 when the model provider fails, 429 over 30 requests per clinic per 10 min. See business-rules report_assistant [ClinicAdmin]"
+
+PlatformSubscriptions:
+  GET /platform/subscriptions: "?stage=pending|registered (optional),page=1,pageSize=20 (max 100) -> 200 PlatformSubscriptionsResponse { items: PlatformSubscriptionItem[], totalCount, page, pageSize }; items { id: Guid local, stage, recordedAt, plan, cycle, status, clinicName?, maskedEmail?, currentPeriodEnd?, cancelAtPeriodEnd, invitationStatus? }; 400 invalid parameters [PlatformAdminOnly]"
