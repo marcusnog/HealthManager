@@ -16,6 +16,7 @@ public sealed class WebhooksController(
     IApplicationDbContext dbContext,
     PaymentIntentService paymentIntentService,
     Dictionary<PaymentGatewayProvider, IPaymentGatewayHandler> handlers,
+    ClinicAccessService access,
     IHubContext<PaymentHub> hubContext) : ControllerBase
 {
     [HttpPost("{provider}")]
@@ -53,7 +54,7 @@ public sealed class WebhooksController(
         var result = await handler.ParseAsync(payload, ct);
         var intent = await paymentIntentService.ProcessWebhookAsync(result, clinicId, ct);
 
-        if (intent is not null)
+        if (intent is not null && !(await access.CheckAsync(clinicId, ct)).Blocked)
         {
             var users = await dbContext.PaymentNotificationUsers(clinicId, intent.ReceivableId).AsNoTracking()
                 .Select(user => new User { Id = user.Id, Role = user.Role, ScreenAccessJson = user.ScreenAccessJson })

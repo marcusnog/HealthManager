@@ -1,3 +1,4 @@
+using HealthManager.Application;
 using HealthManager.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
@@ -13,11 +14,9 @@ public sealed class LocalTrialExpirationProcessor(AppDbContext db, IHttpContextA
             throw new InvalidOperationException("Local trial expiration cannot run in a request.");
 
         var utcNow = now.ToUniversalTime();
-        var due = db.ClinicSubscriptions.IgnoreQueryFilters()
-            .Where(s => s.DeletedAt == null && s.Status == "trialing" && s.CancelAtPeriodEnd
+        var due = db.ClinicSubscriptions.IgnoreQueryFilters().LocalTrials()
+            .Where(s => s.Status == "trialing" && s.CancelAtPeriodEnd
                 && s.CurrentPeriodEnd != null && s.CurrentPeriodEnd <= utcNow
-                && s.StripeCustomerId == "local_test_customer_" + s.Id.ToString()
-                && s.StripeSubscriptionId == "local_test_subscription_" + s.Id.ToString()
                 && db.Clinics.Any(c => c.Id == s.ClinicId && c.DeletedAt == null));
 
         if (db.Database.IsInMemory())

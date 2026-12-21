@@ -103,6 +103,7 @@ if (!app.Environment.IsEnvironment("Testing"))
 app.UseCors();
 app.UseAuthentication();
 app.UseAuthorization();
+app.UseMiddleware<HealthManager.Api.ClinicAccessMiddleware>();
 app.UseRateLimiter();
 app.MapControllers();
 app.MapHub<PaymentHub>("/hubs/payments");

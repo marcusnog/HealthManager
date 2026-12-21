@@ -703,6 +703,26 @@
         }
       }
     },
+    "/auth/clinic-access": {
+      "get": {
+        "operationId": "auth_clinic_access",
+        "description": "Staff access for the authenticated clinic. Expired local trials receive 403 subscription_required on protected CRM requests. Authentication remains available.",
+        "responses": {
+          "200": {
+            "description": "Current access, never cached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClinicAccessResponse"
+                }
+              }
+            }
+          },
+          "401": { "description": "Authentication required" },
+          "403": { "description": "Clinic staff only" }
+        }
+      }
+    },
     "/auth/login": {
       "post": {
         "operationId": "auth_login",
@@ -5310,6 +5330,15 @@
             "type": "string",
             "minLength": 8
           }
+        }
+      },
+      "ClinicAccessResponse": {
+        "type": "object",
+        "required": ["blocked", "checkedAt"],
+        "properties": {
+          "blocked": { "type": "boolean" },
+          "checkedAt": { "type": "string", "format": "date-time" },
+          "trialEndsAt": { "type": "string", "format": "date-time", "nullable": true }
         }
       },
       "AuthResponse": {

@@ -64,14 +64,26 @@ public sealed class PaymentNotificationAccessTests
         }
         await SendWebhook();
         delivery.Recipients.Should().NotContain(allowed.Id.ToString());
+
+        await using (var scope = app.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            db.ClinicSubscriptions.Add(ClinicAccessTests.Trial(DateTimeOffset.UtcNow.AddMinutes(-1)));
+            await db.SaveChangesAsync();
+        }
+        var previous = delivery.Sends;
+        await SendWebhook();
+        delivery.Sends.Should().Be(previous);
     }
 
     private sealed class RecordingLifetimeManager() : DefaultHubLifetimeManager<PaymentHub>(NullLogger<DefaultHubLifetimeManager<PaymentHub>>.Instance)
     {
+        public int Sends { get; private set; }
         public IReadOnlyList<string> Recipients { get; private set; } = [];
         public override Task SendUsersAsync(IReadOnlyList<string> userIds, string methodName, object?[] args, CancellationToken cancellationToken = default)
         {
             methodName.Should().Be("PaymentStatusChanged");
+            Sends++;
             Recipients = userIds;
             return Task.CompletedTask;
         }

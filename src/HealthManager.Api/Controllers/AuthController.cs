@@ -9,6 +9,17 @@ namespace HealthManager.Api.Controllers;
 [Route("auth")]
 public sealed class AuthController(AuthService authService) : ControllerBase
 {
+    [Authorize(Policy = "ClinicStaff")]
+    [HttpGet("clinic-access")]
+    public async Task<ActionResult<ClinicAccessResponse>> ClinicAccess(
+        [FromServices] ClinicAccessService access, CancellationToken ct)
+    {
+        Response.Headers.CacheControl = "no-store";
+        if (!Guid.TryParse(User.FindFirstValue("clinic_id"), out var clinicId))
+            return Forbid();
+        return Ok(await access.CheckAsync(clinicId, ct));
+    }
+
     [AllowAnonymous]
     [HttpPost("login")]
     public async Task<ActionResult<AuthResponse>> Login([FromBody] LoginRequest request, CancellationToken cancellationToken)
