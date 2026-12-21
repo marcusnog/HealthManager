@@ -8,6 +8,8 @@ public static class DependencyInjection
     public static IServiceCollection AddApplication(this IServiceCollection services)
     {
         services.AddScoped<AuthService>();
+        services.AddSingleton(TimeProvider.System);
+        services.AddScoped<ClinicAccessService>();
         services.AddScoped<PlatformSubscriptionsService>();
         services.AddScoped<UserManagementService>();
         services.AddScoped<ClinicProvisioningService>();
