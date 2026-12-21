@@ -16,6 +16,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ITenant
     public DbSet<PatientCareRecord> PatientCareRecords => Set<PatientCareRecord>();
     public DbSet<ReportSourceRecord> ReportSourceRecords => Set<ReportSourceRecord>();
     public DbSet<PendingSubscriptionSignup> PendingSubscriptionSignups => Set<PendingSubscriptionSignup>();
+    public DbSet<TrialReminderDelivery> TrialReminderDeliveries => Set<TrialReminderDelivery>();
     public DbSet<ClinicSubscription> ClinicSubscriptions => Set<ClinicSubscription>();
     public DbSet<Clinic> Clinics => Set<Clinic>();
     public DbSet<User> Users => Set<User>();
@@ -111,6 +112,12 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ITenant
         signup.Property(x => x.Plan).HasMaxLength(32);
         signup.Property(x => x.Cycle).HasMaxLength(16);
         signup.Property(x => x.StripeStatus).HasMaxLength(32);
+        var delivery = modelBuilder.Entity<TrialReminderDelivery>();
+        delivery.HasQueryFilter(x => x.DeletedAt == null && (BypassTenantFilter || x.ClinicId == TenantClinicId));
+        delivery.Property(x => x.ClinicId).IsRequired();
+        delivery.HasIndex(x => new { x.SubscriptionId, x.TrialEndsAt, x.DaysBefore, x.UserId }).IsUnique();
+        delivery.Property(x => x.Revision).IsConcurrencyToken();
+
         var subscription = modelBuilder.Entity<ClinicSubscription>();
         subscription.HasQueryFilter(x => x.DeletedAt == null && (BypassTenantFilter || x.ClinicId == TenantClinicId));
         subscription.Property(x => x.ClinicId).IsRequired();

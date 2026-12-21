@@ -6,7 +6,7 @@ WorkerObservability:
   GET /metrics: "Worker-only listener on WORKER_METRICS_URL (default http://+:9091); Prometheus process uptime, CPU seconds and resident memory. Internal cluster monitoring only; not served by the API. [No auth]"
 
 Auth:
-  GET /auth/clinic-access: "-> 200 { blocked: bool, checkedAt: UTC timestamp, trialEndsAt: UTC timestamp or null } for the verified clinic only. Cache-Control no-store. Available during a block. Protected CRM endpoints return 403 { status: 403, code: subscription_required, detail } when the local trial has expired. [ClinicStaff]"
+  GET /auth/clinic-access: "-> 200 { blocked: bool, checkedAt: UTC timestamp, trialEndsAt: UTC timestamp or null, trialReminderDays: 7|3|1 or null } for the verified clinic only. Cache-Control no-store. Available during a block. Protected CRM endpoints return 403 { status: 403, code: subscription_required, detail } when the local trial has expired. [ClinicStaff]"
   POST /auth/login: "{ email, password } -> AuthResponse"
   POST /auth/refresh: "{ refreshToken } -> AuthResponse"
   POST /auth/logout: "{ refreshToken } -> 204"

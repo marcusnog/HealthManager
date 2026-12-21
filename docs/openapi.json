@@ -5459,7 +5459,8 @@
         "properties": {
           "blocked": { "type": "boolean" },
           "checkedAt": { "type": "string", "format": "date-time" },
-          "trialEndsAt": { "type": "string", "format": "date-time", "nullable": true }
+          "trialEndsAt": { "type": "string", "format": "date-time", "nullable": true },
+          "trialReminderDays": { "type": "integer", "format": "int32", "nullable": true, "description": "Days remaining during a local trial reminder window (7, 3 or 1). Null outside these windows." }
         }
       },
       "AuthResponse": {
