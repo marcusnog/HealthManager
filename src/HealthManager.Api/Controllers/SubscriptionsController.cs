@@ -52,8 +52,8 @@ public sealed class SubscriptionsController(SubscriptionService service, IWebHos
     public async Task<ActionResult<CurrentSubscriptionResponse>> Current(CancellationToken ct)
     {
         if (!Guid.TryParse(User.FindFirstValue("clinic_id"), out var id)) return Forbid();
-        if (!environment.IsDevelopment() && !environment.IsEnvironment("Testing") && !SandboxEnabled) return NotFound();
-        var result = await service.CurrentAsync(id, ct);
+        var allowStripe = environment.IsDevelopment() || environment.IsEnvironment("Testing") || SandboxEnabled;
+        var result = await service.CurrentAsync(id, allowStripe, ct);
         return result with { PortalAvailable = SandboxEnabled && result.PortalAvailable };
     }
 
