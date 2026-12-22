@@ -95,9 +95,10 @@ public sealed class StripeSubscriptionGateway(HttpClient client, StripeSubscript
         var session = await RequestAsync(HttpMethod.Post, "checkout/sessions", ct, form, $"hm-saas-signup-{reference:D}");
         if (!IsFalse(session, "livemode") || !ValidId(String(session, "id"), "cs_test_"))
             throw new InvalidOperationException("Sessão Stripe de teste inválida.");
+        // Stripe returns an opaque hosted URL. The session id and mode are separate response fields.
         var url = HostedUrl(session, "checkout.stripe.com");
-        if (new Uri(url).AbsolutePath != "/c/pay/" + String(session, "id"))
-            throw new InvalidOperationException("URL de checkout incompatível com a sessão de teste.");
+        if (new Uri(url).AbsolutePath == "/" || Uri.UnescapeDataString(url).Contains("cs_live_", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("URL de checkout inválida para o sandbox.");
         return url;
     }
 

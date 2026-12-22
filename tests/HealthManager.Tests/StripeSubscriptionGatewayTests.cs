@@ -245,6 +245,22 @@ public sealed class StripeSubscriptionGatewayTests
         }
     }
 
+    [Theory]
+    [InlineData("https://checkout.stripe.com/c/pay/opaque-token#checkout", true)]
+    [InlineData("https://checkout.stripe.com/c/pay/cs_live_fixture", false)]
+    [InlineData("https://checkout.stripe.com/", false)]
+    [InlineData("https://checkout.stripe.com.example.org/c/pay/opaque", false)]
+    public async Task CheckoutUsesOpaqueHostedUrlOnlyForTestSession(string hostedUrl, bool allowed)
+    {
+        var handler = new FakeHandler(request => request.Method == HttpMethod.Get
+            ? $$$"""{"object":"list","has_more":false,"data":[{{{Price}}}]}"""
+            : $$$"""{"id":"cs_test_fixture","livemode":false,"url":"{{{hostedUrl}}}"}""");
+        var gateway = CreateGateway(handler);
+        Task<string> Start() => gateway.CreateCheckoutAsync(Reference, "test@example.invalid", "essencial", "monthly", DateTimeOffset.UtcNow.AddHours(2), default);
+        if (allowed) Assert.Equal(hostedUrl, await Start());
+        else await Assert.ThrowsAsync<InvalidOperationException>(Start);
+    }
+
     private static string Sign(string body, long timestamp)
     {
         var mac = HMACSHA256.HashData(Encoding.UTF8.GetBytes(WebhookSecret), Encoding.UTF8.GetBytes($"{timestamp}.{body}"));
