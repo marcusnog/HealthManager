@@ -8,6 +8,17 @@ using HealthManager.Application;
 using HealthManager.Infrastructure.Integrations;
 using HealthManager.Domain;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.DependencyInjection;
+using System.Net.Http.Headers;
+using System.Text.Json;
+using System.Security.Claims;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Abstractions;
+using Microsoft.AspNetCore.Mvc.Filters;
+using Microsoft.AspNetCore.Routing;
+using HealthManager.Api;
 using Xunit;
 
 namespace HealthManager.Tests.Integration;
@@ -35,6 +46,174 @@ public sealed class SubscriptionsEndpointsTests
         (await client.GetAsync("/subscriptions/current")).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
         using var admin = await factory.CreateAuthenticatedClientAsync("admin@clinicaaurora.com", Password);
         (await admin.PostAsync("/subscriptions/sync", null)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Theory]
+    [InlineData("GET", "/subscriptions/current", true)]
+    [InlineData("POST", "/subscriptions/current", false)]
+    [InlineData("POST", "/subscriptions/sync", false)]
+    [InlineData("POST", "/subscriptions/portal", false)]
+    public void RestrictedScreenClaimsAllowOnlyTheCurrentSubscriptionRead(string method, string path, bool allowed)
+    {
+        var http = new DefaultHttpContext
+        {
+            User = new ClaimsPrincipal(new ClaimsIdentity([
+                new Claim(ClaimTypes.Role, UserRole.Admin.ToString()),
+                new Claim(Permissions.ClaimType, "screen.restricted")
+            ], "fixture"))
+        };
+        http.Request.Method = method;
+        http.Request.Path = path;
+        var action = new ActionContext(http, new RouteData(), new ActionDescriptor { EndpointMetadata = [] });
+        var filter = new AuthorizationFilterContext(action, []);
+        new ScreenAccessFilter().OnAuthorization(filter);
+        if (allowed) filter.Result.Should().BeNull();
+        else filter.Result.Should().BeOfType<ForbidResult>();
+    }
+
+    [Fact]
+    public async Task ProductionCurrentReadsLocalTrialOnlyForJwtClinicAdminAndNeverEnablesBilling()
+    {
+        var gateway = new FakeGateway();
+        await using var factory = new ApiTestFactory(subscriptionGateway: gateway, invitationSender: new FakeSender());
+        factory.Services.GetRequiredService<IWebHostEnvironment>().EnvironmentName = "Production";
+        await SeedOtherAdminAsync(factory);
+        var end = DateTimeOffset.UtcNow.AddDays(20);
+        var local = ClinicAccessTests.Trial(end);
+        await factory.WithDbContextAsync(async db =>
+        {
+            var seed = await db.Users.IgnoreQueryFilters().SingleAsync(x => x.Email == "admin@clinicaaurora.com");
+            db.Users.Add(new User { ClinicId = SeedClinic, Name = "Secretary", Email = "secretary-current@example.test",
+                PasswordHash = seed.PasswordHash, Role = UserRole.Secretary });
+            db.ClinicSubscriptions.AddRange(local, new ClinicSubscription
+            {
+                ClinicId = OtherClinic, StripeSubscriptionId = "sub_other", StripeCustomerId = "cus_other",
+                Status = "active", Plan = "clinica", Cycle = "annual"
+            });
+            await db.SaveChangesAsync();
+        });
+
+        using var anonymous = factory.CreateClient();
+        using var admin = await factory.CreateAuthenticatedClientAsync("admin@clinicaaurora.com", Password);
+        using var other = await factory.CreateAuthenticatedClientAsync("other-admin@example.com", Password);
+        using var doctor = await factory.CreateAuthenticatedClientAsync("henrique.lima@clinicaaurora.com", Password);
+        using var platform = await factory.CreateAuthenticatedClientAsync("platform@healthmanager.local", Password);
+        using var secretary = await factory.CreateAuthenticatedClientAsync("secretary-current@example.test", Password);
+        (await anonymous.GetAsync("/subscriptions/current")).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        foreach (var unauthorized in new[] { platform, doctor, secretary })
+            (await unauthorized.GetAsync("/subscriptions/current")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        var patientCredentials = await factory.WithDbContextAsync(db => db.Patients.IgnoreQueryFilters()
+            .Where(p => p.ClinicId == SeedClinic)
+            .Select(p => new { cpf = p.Cpf, accessToken = p.PatientAccessToken }).FirstAsync());
+        using var patient = factory.CreateClient();
+        var patientLogin = await patient.PostAsJsonAsync("/portal/auth", patientCredentials);
+        patientLogin.StatusCode.Should().Be(HttpStatusCode.OK);
+        var patientToken = (await patientLogin.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("accessToken").GetString();
+        patient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", patientToken);
+        (await patient.GetAsync("/subscriptions/current")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        admin.DefaultRequestHeaders.Add("X-Clinic-Id", OtherClinic.ToString());
+        other.DefaultRequestHeaders.Add("X-Clinic-Id", SeedClinic.ToString());
+        var response = await admin.GetAsync("/subscriptions/current");
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Headers.CacheControl!.NoStore.Should().BeTrue();
+        (await response.Content.ReadFromJsonAsync<CurrentSubscriptionResponse>()).Should()
+            .Be(new CurrentSubscriptionResponse("trialing", "profissional", "monthly", end, true, false));
+        (await other.GetFromJsonAsync<CurrentSubscriptionResponse>("/subscriptions/current")).Should()
+            .Be(new CurrentSubscriptionResponse("none", null, null, null, false, false));
+
+        (await anonymous.GetFromJsonAsync<SubscriptionAvailabilityResponse>("/subscriptions/availability"))!.Enabled.Should().BeFalse();
+        (await anonymous.PostAsJsonAsync("/subscriptions/signups", Signup)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await anonymous.PostAsJsonAsync("/subscriptions/complete", Complete("token"))).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await anonymous.PostAsJsonAsync("/subscriptions/resend", new SubscriptionResendRequest(Email))).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await Webhook(anonymous, "checkout.session.completed")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await admin.PostAsync("/subscriptions/sync", null)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await admin.PostAsync("/subscriptions/portal", null)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        gateway.References.Should().BeEmpty();
+        gateway.SubscriptionReads.Should().BeEmpty();
+        gateway.PortalCustomer.Should().BeNull();
+
+        await factory.WithDbContextAsync(async db =>
+        {
+            var stored = await db.ClinicSubscriptions.IgnoreQueryFilters().SingleAsync(x => x.Id == local.Id);
+            stored.Revision.Should().Be(local.Revision);
+            stored.CurrentPeriodEnd = DateTimeOffset.UtcNow.AddMinutes(-1);
+            await db.SaveChangesAsync();
+        });
+        (await admin.GetAsync("/subscriptions/current")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await admin.GetAsync("/dashboard/summary")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+    }
+
+    [Fact]
+    public async Task ProductionCurrentReturnsNoneForMissingMalformedOrDeletedLocalLinks()
+    {
+        await using var factory = new ApiTestFactory();
+        factory.Services.GetRequiredService<IWebHostEnvironment>().EnvironmentName = "Production";
+        using var admin = await factory.CreateAuthenticatedClientAsync("admin@clinicaaurora.com", Password);
+        var missing = new CurrentSubscriptionResponse("none", null, null, null, false, false);
+        (await admin.GetFromJsonAsync<CurrentSubscriptionResponse>("/subscriptions/current")).Should().Be(missing);
+
+        var local = ClinicAccessTests.Trial(DateTimeOffset.UtcNow.AddDays(5));
+        var customer = local.StripeCustomerId;
+        var subscription = local.StripeSubscriptionId;
+        local.StripeSubscriptionId = "local_test_subscription_" + Guid.NewGuid();
+        await factory.WithDbContextAsync(async db =>
+        {
+            db.ClinicSubscriptions.Add(local);
+            await db.SaveChangesAsync();
+        });
+        (await admin.GetFromJsonAsync<CurrentSubscriptionResponse>("/subscriptions/current")).Should().Be(missing);
+
+        await factory.WithDbContextAsync(async db =>
+        {
+            var stored = await db.ClinicSubscriptions.IgnoreQueryFilters().SingleAsync();
+            stored.StripeSubscriptionId = subscription;
+            stored.StripeCustomerId = "local_test_customer_" + Guid.NewGuid();
+            await db.SaveChangesAsync();
+        });
+        (await admin.GetFromJsonAsync<CurrentSubscriptionResponse>("/subscriptions/current")).Should().Be(missing);
+
+        await factory.WithDbContextAsync(async db =>
+        {
+            var stored = await db.ClinicSubscriptions.IgnoreQueryFilters().SingleAsync();
+            stored.StripeCustomerId = customer;
+            stored.DeletedAt = DateTimeOffset.UtcNow;
+            await db.SaveChangesAsync();
+        });
+        (await admin.GetFromJsonAsync<CurrentSubscriptionResponse>("/subscriptions/current")).Should().Be(missing);
+
+        await factory.WithDbContextAsync(async db =>
+        {
+            var stored = await db.ClinicSubscriptions.IgnoreQueryFilters().SingleAsync();
+            stored.DeletedAt = null;
+            var clinic = await db.Clinics.IgnoreQueryFilters().SingleAsync(x => x.Id == SeedClinic);
+            clinic.DeletedAt = DateTimeOffset.UtcNow;
+            await db.SaveChangesAsync();
+        });
+        (await admin.GetFromJsonAsync<CurrentSubscriptionResponse>("/subscriptions/current")).Should().Be(missing);
+    }
+
+    [Fact]
+    public async Task SandboxCurrentAlsoReadsLocalTrialButSyncAndPortalNeverUseItsIdentifiers()
+    {
+        var gateway = new FakeGateway();
+        await using var factory = new ApiTestFactory(subscriptionGateway: gateway, invitationSender: new FakeSender());
+        var local = ClinicAccessTests.Trial(DateTimeOffset.UtcNow.AddDays(15));
+        await factory.WithDbContextAsync(async db =>
+        {
+            db.ClinicSubscriptions.Add(local);
+            await db.SaveChangesAsync();
+        });
+        using var admin = await factory.CreateAuthenticatedClientAsync("admin@clinicaaurora.com", Password);
+        (await admin.GetFromJsonAsync<CurrentSubscriptionResponse>("/subscriptions/current")).Should()
+            .Be(new CurrentSubscriptionResponse(local.Status, local.Plan, local.Cycle, local.CurrentPeriodEnd, true, false));
+        var synced = await admin.PostAsync("/subscriptions/sync", null);
+        synced.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await synced.Content.ReadFromJsonAsync<CurrentSubscriptionResponse>())!.Status.Should().Be("none");
+        (await admin.PostAsync("/subscriptions/portal", null)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        gateway.SubscriptionReads.Should().BeEmpty();
+        gateway.PortalCustomer.Should().BeNull();
     }
 
     [Fact]

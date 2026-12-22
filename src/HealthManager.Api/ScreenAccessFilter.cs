@@ -20,6 +20,7 @@ public sealed class ScreenAccessFilter : IAuthorizationFilter
         string[] screens = root switch
         {
             "auth" => [],
+            "subscriptions" when read && path == "subscriptions/current" => [],
             "clinical-catalog" when read => ["clinical-settings", "agenda", "dashboard", "pacientes"],
             "clinical-catalog" => ["clinical-settings"],
             "patients" when read && (path.EndsWith("/clinical-entries") || path.EndsWith("/clinical-records") || path.Contains("/documents")) => ["pacientes", "agenda", "dashboard"],

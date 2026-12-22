@@ -301,9 +301,17 @@ public sealed class SubscriptionService(
         await db.SaveChangesAsync(ct);
     }
 
-    public async Task<CurrentSubscriptionResponse> CurrentAsync(Guid clinicId, CancellationToken ct)
+    public async Task<CurrentSubscriptionResponse> CurrentAsync(Guid clinicId, bool allowStripe, CancellationToken ct)
     {
-        var subscription = await FindClinicSubscriptionAsync(clinicId, ct);
+        if (!await db.Clinics.AsNoTracking().AnyAsync(c => c.Id == clinicId, ct))
+            return ToCurrentResponse(null);
+
+        var local = await db.ClinicSubscriptions.AsNoTracking().LocalTrials()
+            .SingleOrDefaultAsync(s => s.ClinicId == clinicId, ct);
+        if (local is not null)
+            return ToCurrentResponse(local) with { PortalAvailable = false };
+
+        var subscription = allowStripe ? await FindClinicSubscriptionAsync(clinicId, ct) : null;
         return ToCurrentResponse(subscription);
     }
 

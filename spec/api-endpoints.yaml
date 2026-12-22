@@ -245,6 +245,6 @@ Subscriptions:
   POST /subscriptions/complete: "{ token, clinicName, adminName, adminPassword } -> 204; requires valid single-use invitation and active paid subscription [No auth]"
   POST /subscriptions/resend: "{ adminEmail } -> 202; uniform response, rate limited per IP and email cooldown [No auth]"
   POST /webhooks/stripe/subscriptions: "Stripe signed raw JSON -> 200; sandbox only [No auth]"
-  GET /subscriptions/current: "-> { status, plan?, cycle?, currentPeriodEnd?, cancelAtPeriodEnd, portalAvailable }; status none for legacy clinics [ClinicAdmin]"
+  GET /subscriptions/current: "-> { status, plan?, cycle?, currentPeriodEnd?, cancelAtPeriodEnd, portalAvailable }; 200 local trial (both exact synthetic markers, non-deleted clinic and row, portalAvailable false), or Stripe link only where sandbox reads are permitted; 200 status none without an eligible link; 403 expired local test; read-only, no-store, verified JWT clinic only [ClinicAdmin]"
   POST /subscriptions/sync: "No body -> 200 { status, plan?, cycle?, currentPeriodEnd?, cancelAtPeriodEnd, portalAvailable }; refresh clinic link from Stripe sandbox, status none without link; 404 disabled, 409 concurrent update, 429 rate limit, 502 provider failure or invalid provider state, 504 provider timeout [ClinicAdmin]"
   POST /subscriptions/portal: "-> { url } from Stripe for the authenticated clinic customer [ClinicAdmin]"
