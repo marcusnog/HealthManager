@@ -195,6 +195,190 @@ public sealed class TrialReminderTests
         message.Body.Should().Contain("20/01/2027 às 17:24").And.Contain("não gera cobrança").And.NotContain("http");
     }
 
+    [Fact]
+    public async Task HistoryAndResendEnforceRoleMaskTenantRevisionAndOriginalWindow()
+    {
+        var clock = new Clock { Now = End.AddDays(-3) };
+        await using var factory = new ApiTestFactory
+        {
+            ConfigureTestServices = services => services.AddSingleton<TimeProvider>(clock)
+        };
+        var trial = ClinicAccessTests.Trial(End);
+        var original = new TrialReminderDelivery
+        {
+            ClinicId = trial.ClinicId, SubscriptionId = trial.Id,
+            UserId = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"),
+            TrialEndsAt = End, DaysBefore = 3, Attempts = 1, SentAt = clock.Now, NextAttemptAt = clock.Now
+        };
+        await factory.WithDbContextAsync(async db =>
+        {
+            db.ClinicSubscriptions.Add(trial);
+            db.TrialReminderDeliveries.Add(original);
+            db.TrialReminderDeliveries.Add(new TrialReminderDelivery
+            {
+                ClinicId = Guid.NewGuid(), SubscriptionId = trial.Id, UserId = Guid.NewGuid(),
+                TrialEndsAt = End, DaysBefore = 3, NextAttemptAt = clock.Now
+            });
+            await db.SaveChangesAsync();
+        });
+
+        var route = $"/platform/subscriptions/{trial.Id}/reminders";
+        var action = $"{route}/{original.Id}/resend";
+        var body = new { revision = original.Revision };
+        using var guest = factory.CreateClient();
+        using var staff = await factory.CreateAuthenticatedClientAsync("admin@clinicaaurora.com", "ChangeMe123!");
+        using var platform = await factory.CreateAuthenticatedClientAsync("platform@healthmanager.local", "ChangeMe123!");
+        (await guest.GetAsync(route)).StatusCode.Should().Be(System.Net.HttpStatusCode.Unauthorized);
+        (await staff.GetAsync(route)).StatusCode.Should().Be(System.Net.HttpStatusCode.Forbidden);
+        (await staff.PostAsJsonAsync(action, body)).StatusCode.Should().Be(System.Net.HttpStatusCode.Forbidden);
+        var response = await platform.GetAsync(route);
+        response.EnsureSuccessStatusCode();
+        response.Headers.CacheControl!.NoStore.Should().BeTrue();
+        var history = (await response.Content.ReadFromJsonAsync<TrialReminderHistory>())!;
+        var first = history.Items.Single();
+        first.Status.Should().Be("sent");
+        first.MaskedEmail.Should().Be("a***@c***");
+        first.CanResend.Should().BeFalse();
+        first.ResendAfter.Should().Be(clock.Now.AddMinutes(15));
+        (await platform.GetAsync(route + "?page=0")).StatusCode.Should().Be(System.Net.HttpStatusCode.BadRequest);
+        (await platform.PostAsJsonAsync(action, body)).StatusCode.Should().Be(System.Net.HttpStatusCode.Conflict);
+        clock.Now = clock.Now.AddMinutes(15);
+        (await platform.PostAsJsonAsync(action, new { body.revision, email = "other@example.invalid" }))
+            .StatusCode.Should().Be(System.Net.HttpStatusCode.BadRequest);
+        (await platform.PostAsJsonAsync($"{route}/{Guid.NewGuid()}/resend", body))
+            .StatusCode.Should().Be(System.Net.HttpStatusCode.NotFound);
+        var accepted = await platform.PostAsJsonAsync(action, body);
+        accepted.StatusCode.Should().Be(System.Net.HttpStatusCode.Accepted);
+        var queued = (await accepted.Content.ReadFromJsonAsync<TrialReminderQueued>())!;
+        (await platform.PostAsJsonAsync(action, body)).StatusCode.Should().Be(System.Net.HttpStatusCode.Conflict);
+        var updated = await platform.GetFromJsonAsync<TrialReminderHistory>(route);
+        updated!.TotalCount.Should().Be(2);
+        updated.Items.Single(r => r.Id == queued.Id).Status.Should().Be("queued");
+        updated.Items.Should().OnlyContain(r => !r.CanResend);
+        await factory.WithDbContextAsync(async db =>
+        {
+            var audit = await db.AuditLogs.IgnoreQueryFilters().SingleAsync(a => a.EntityId == queued.Id);
+            audit.UserId.Should().Be(Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"));
+            audit.PayloadJson.Should().NotContain("@");
+            var row = await db.TrialReminderDeliveries.IgnoreQueryFilters().SingleAsync(d => d.Id == queued.Id);
+            row.UserId.Should().Be(original.UserId);
+            row.RequestedBy.Should().Be(audit.UserId);
+            row.Attempts.Should().Be(0);
+        });
+        clock.Now = End.AddDays(-2);
+        updated = await platform.GetFromJsonAsync<TrialReminderHistory>(route);
+        updated!.Items.Single(r => r.Manual).Status.Should().Be("skipped");
+    }
+
+    [Fact]
+    public async Task ManualFailureRequiresNewConfirmationAndCannotOutliveItsWindow()
+    {
+        var actor = new FakeTenantProvider(null, UserRole.PlatformAdmin);
+        await using var db = TestHelpers.CreateDbContext(actor);
+        var trial = await SeedAsync(db);
+        var clock = new Clock();
+        var box = new Mailbox();
+        var worker = Processor(db, clock, box);
+        var platform = new PlatformSubscriptionsService(db, actor, clock);
+        Task<TrialReminderHistory> List() => platform.ListRemindersAsync(trial.Id, 1, default);
+        Task<TrialReminderQueued> Resend(TrialReminderEntry e) =>
+            platform.ResendReminderAsync(trial.Id, e.Id, new(e.Revision), default);
+
+        (await worker.ProcessAsync(default)).Should().Be(1);
+        clock.Now = clock.Now.AddMinutes(15);
+        var original = (await List()).Items.Single();
+        original.CanResend.Should().BeTrue();
+        await Resend(original);
+        box.Fail = true;
+        (await worker.ProcessAsync(default)).Should().Be(0);
+        var failure = (await List()).Items.Single(d => d.Manual);
+        failure.Status.Should().Be("failed");
+        failure.CanResend.Should().BeFalse();
+        clock.Now = clock.Now.AddMinutes(15);
+        box.Fail = false;
+        (await worker.ProcessAsync(default)).Should().Be(0);
+        var latest = (await List()).Items.Single(d => d.CanResend);
+        latest.Id.Should().Be(failure.Id);
+        await Resend(latest);
+        trial.CurrentPeriodEnd = End.AddDays(5);
+        await db.SaveChangesAsync();
+        (await worker.ProcessAsync(default)).Should().Be(0);
+        var after = await List();
+        after.Items.Should().OnlyContain(r => !r.CanResend);
+        after.Items.Should().ContainSingle(r => r.Status == "skipped");
+        box.Messages.Should().HaveCount(1);
+    }
+
+    [Theory]
+    [InlineData(7)]
+    [InlineData(3)]
+    [InlineData(1)]
+    public async Task OriginalWindowAndCurrentAdminAreRequiredAtRequestAndExecution(int days)
+    {
+        var actor = new FakeTenantProvider(null, UserRole.PlatformAdmin);
+        await using var db = TestHelpers.CreateDbContext(actor);
+        var trial = await SeedAsync(db);
+        var clock = new Clock { Now = End.AddDays(-days) };
+        var box = new Mailbox();
+        var worker = Processor(db, clock, box);
+        var api = new PlatformSubscriptionsService(db, actor, clock);
+        (await worker.ProcessAsync(default)).Should().Be(1);
+        var first = (await api.ListRemindersAsync(trial.Id, 1, default)).Items.Single();
+        Task<TrialReminderQueued> Request() => api.ResendReminderAsync(trial.Id, first.Id, new(first.Revision), default);
+        clock.Now = clock.Now.AddMinutes(15).AddTicks(-1);
+        await FluentActions.Invoking(Request).Should().ThrowAsync<DbUpdateConcurrencyException>();
+        clock.Now = End.AddDays(1 - days);
+        await FluentActions.Invoking(Request).Should().ThrowAsync<DbUpdateConcurrencyException>();
+        clock.Now = End.AddDays(-days).AddMinutes(15);
+        var admin = await db.Users.SingleAsync(u => u.Email == "admin@example.invalid");
+        admin.IsActive = false;
+        await db.SaveChangesAsync();
+        await FluentActions.Invoking(Request).Should().ThrowAsync<DbUpdateConcurrencyException>();
+        admin.IsActive = true;
+        await db.SaveChangesAsync();
+        await Request();
+        admin.Role = UserRole.Doctor;
+        await db.SaveChangesAsync();
+        (await worker.ProcessAsync(default)).Should().Be(0);
+        box.Messages.Should().HaveCount(1);
+        var history = await api.ListRemindersAsync(trial.Id, 1, default);
+        history.Items.Single(r => r.Manual).Status.Should().Be("skipped");
+        history.Items.Should().OnlyContain(r => !r.CanResend);
+    }
+
+    [Fact]
+    public async Task FailedAutomaticAttemptsStayGroupedAndCannotOverlapManualRequests()
+    {
+        var actor = new FakeTenantProvider(null, UserRole.PlatformAdmin);
+        await using var db = TestHelpers.CreateDbContext(actor);
+        var trial = await SeedAsync(db);
+        var clock = new Clock();
+        var box = new Mailbox { Fail = true };
+        var worker = Processor(db, clock, box);
+        var api = new PlatformSubscriptionsService(db, actor, clock);
+        for (var attempt = 1; attempt <= 5; attempt++)
+        {
+            (await worker.ProcessAsync(default)).Should().Be(0);
+            var entry = (await api.ListRemindersAsync(trial.Id, 1, default)).Items.Single();
+            entry.Status.Should().Be(attempt == 5 ? "failed" : "retrying");
+            entry.Attempts.Should().Be(attempt);
+            entry.CanResend.Should().BeFalse();
+            clock.Now = clock.Now.AddMinutes(15);
+        }
+        var failed = (await api.ListRemindersAsync(trial.Id, 1, default)).Items.Single();
+        failed.CanResend.Should().BeTrue();
+        await api.ResendReminderAsync(trial.Id, failed.Id, new(failed.Revision), default);
+        var disabled = Config();
+        disabled.EmailEnabled = false;
+        (await Processor(db, clock, box, disabled).ProcessAsync(default)).Should().Be(0);
+        (await api.ListRemindersAsync(trial.Id, 1, default)).Items.Single(r => r.Manual).Attempts.Should().Be(0);
+        box.Fail = false;
+        (await worker.ProcessAsync(default)).Should().Be(1);
+        var history = await api.ListRemindersAsync(trial.Id, 1, default);
+        history.Items.Single(r => r.Manual).Status.Should().Be("sent");
+        history.Items.Single(r => !r.Manual).Status.Should().Be("failed");
+    }
+
     [PostgreSqlFact]
     public async Task ConcurrentWorkersShareOneDurableClaim()
     {
@@ -217,6 +401,23 @@ public sealed class TrialReminderTests
             (await Processor(other, clock, box).ProcessAsync(default)).Should().Be(0);
             box.Messages.Should().HaveCount(1);
             (await db.TrialReminderDeliveries.IgnoreQueryFilters().SingleAsync()).SentAt.Should().Be(clock.Now);
+            var actor = new FakeTenantProvider(null, UserRole.PlatformAdmin);
+            await using var platformDb = new AppDbContext(options, actor);
+            var platform = new PlatformSubscriptionsService(platformDb, actor, clock);
+            var subscriptionId = (await db.ClinicSubscriptions.IgnoreQueryFilters().SingleAsync()).Id;
+            clock.Now = clock.Now.AddMinutes(15);
+            var entry = (await platform.ListRemindersAsync(subscriptionId, 1, default)).Items.Single();
+            entry.CanResend.Should().BeTrue();
+            await platform.ResendReminderAsync(subscriptionId, entry.Id, new(entry.Revision), default);
+            db.ChangeTracker.Clear();
+            other.ChangeTracker.Clear();
+            var manual = await Task.WhenAll(Processor(db, clock, box).ProcessAsync(default),
+                Processor(other, clock, box).ProcessAsync(default));
+            manual.Sum().Should().Be(1);
+            box.Messages.Should().HaveCount(2);
+            var history = await platform.ListRemindersAsync(subscriptionId, 1, default);
+            history.Items.Should().HaveCount(2).And.OnlyContain(x => x.Status == "sent" && !x.CanResend);
+            history.Items.Should().ContainSingle(x => x.Manual);
         }
         finally
         {

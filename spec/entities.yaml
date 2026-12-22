@@ -499,7 +499,11 @@
   nextAttemptAt: DateTimeOffset (lease or retry time)
   sentAt: DateTimeOffset?
   revision: Guid (concurrency token)
-  unique: [subscriptionId, trialEndsAt, daysBefore, userId]
+  sequence: int (zero for automatic, incremented for each manual resend)
+  requestedBy: Guid? (PlatformAdmin for manual requests)
+  lastAttemptAt: DateTimeOffset?
+  failedAt: DateTimeOffset?
+  unique: [subscriptionId, trialEndsAt, daysBefore, userId, sequence]
 
 - ClinicSubscription:
   id: Guid

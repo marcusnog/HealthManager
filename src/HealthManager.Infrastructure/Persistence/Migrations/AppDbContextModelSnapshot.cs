@@ -1951,8 +1951,17 @@ namespace HealthManager.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset?>("DeletedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<DateTimeOffset?>("FailedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("LastAttemptAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTimeOffset>("NextAttemptAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("RequestedBy")
+                        .HasColumnType("uuid");
 
                     b.Property<Guid>("Revision")
                         .IsConcurrencyToken()
@@ -1960,6 +1969,9 @@ namespace HealthManager.Infrastructure.Persistence.Migrations
 
                     b.Property<DateTimeOffset?>("SentAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("Sequence")
+                        .HasColumnType("integer");
 
                     b.Property<Guid>("SubscriptionId")
                         .HasColumnType("uuid");
@@ -1975,8 +1987,11 @@ namespace HealthManager.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("SubscriptionId", "TrialEndsAt", "DaysBefore", "UserId")
-                        .IsUnique();
+                    b.HasIndex("SubscriptionId", "CreatedAt", "Id");
+
+                    b.HasIndex("SubscriptionId", "TrialEndsAt", "DaysBefore", "UserId", "Sequence")
+                        .IsUnique()
+                        .HasDatabaseName("UX_TrialReminderDelivery_Sequence");
 
                     b.ToTable("TrialReminderDeliveries");
                 });

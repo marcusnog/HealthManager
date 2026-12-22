@@ -115,7 +115,9 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ITenant
         var delivery = modelBuilder.Entity<TrialReminderDelivery>();
         delivery.HasQueryFilter(x => x.DeletedAt == null && (BypassTenantFilter || x.ClinicId == TenantClinicId));
         delivery.Property(x => x.ClinicId).IsRequired();
-        delivery.HasIndex(x => new { x.SubscriptionId, x.TrialEndsAt, x.DaysBefore, x.UserId }).IsUnique();
+        delivery.HasIndex(x => new { x.SubscriptionId, x.TrialEndsAt, x.DaysBefore, x.UserId, x.Sequence })
+            .IsUnique().HasDatabaseName("UX_TrialReminderDelivery_Sequence");
+        delivery.HasIndex(x => new { x.SubscriptionId, x.CreatedAt, x.Id });
         delivery.Property(x => x.Revision).IsConcurrencyToken();
 
         var subscription = modelBuilder.Entity<ClinicSubscription>();

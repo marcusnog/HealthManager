@@ -4,6 +4,14 @@ O painel da equipe lê `trialReminderDays` de `GET /auth/clinic-access`. A API c
 
 Os avisos dependem de clínica ativa, teste local identificado pelos dois marcadores, estado `trialing` e vencimento futuro. Eles não modificam o acesso, o cancelamento ou a cobrança.
 
+## Histórico no PlatformAdmin
+
+Abra **Assinaturas**, escolha **Ver detalhes** em um teste local e selecione **Histórico de avisos**. Cada linha identifica o prazo, o vencimento e o administrador por e-mail mascarado. O endereço apresentado corresponde ao cadastro atual na mesma clínica. As tentativas automáticas ficam agrupadas. Um envio aceito pelo servidor SMTP não comprova leitura ou entrega na caixa de entrada.
+
+O botão **Reenviar aviso** fica disponível apenas na última linha desse administrador, vencimento e marco, após o envio ou a falha definitiva e o intervalo de 15 minutos. Confirme para colocar um único e-mail na fila. O Worker usa o mesmo SMTP e valida novamente o administrador, a clínica, o status e o vencimento. A API não aceita endereço alternativo. Ao expirar a janela ou mudar o prazo, o pedido perde a validade.
+
+Cada reenvio tem registro próprio com o autor e uma entrada de auditoria. Em caso de interrupção durante uma tentativa manual, a linha pode ficar sem confirmação. Confira o provedor antes de qualquer intervenção. A migração preserva os registros antigos com sequência zero. Após o primeiro reenvio, mantenha o esquema novo em uma reversão de aplicação, pois o índice antigo não acomoda os reenvios.
+
 ## E-mail no Worker
 
 O envio fica desativado por padrão. Nessa condição não há fila de avisos retroativos nem registros novos em `TrialReminderDeliveries`. A mensagem de inicialização é `Trial reminder email disabled.`.
