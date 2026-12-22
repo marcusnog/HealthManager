@@ -3,6 +3,7 @@ using HealthManager.Application;
 using HealthManager.Domain;
 using HealthManager.Infrastructure.Integrations;
 using HealthManager.Infrastructure.Persistence;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -21,6 +22,10 @@ public static class DependencyInjection
         var jwtSecret = configuration["JWT_SECRET"];
         if (environment.IsProduction() && string.IsNullOrWhiteSpace(jwtSecret))
             throw new InvalidOperationException("JWT_SECRET must be set in production.");
+        if (environment.IsStaging() && (string.IsNullOrWhiteSpace(jwtSecret) ||
+            string.IsNullOrWhiteSpace(configuration["DATABASE_URL"]) ||
+            bool.TryParse(configuration["USE_INMEMORY_DATABASE"], out var inMemory) && inMemory))
+            throw new InvalidOperationException("Staging requires a dedicated JWT_SECRET and persistent DATABASE_URL.");
 
         services.Configure<JwtOptions>(options =>
         {
@@ -31,6 +36,20 @@ public static class DependencyInjection
             options.RefreshTokenDays = int.TryParse(configuration["JWT_REFRESH_TOKEN_DAYS"], out var refreshDays) ? refreshDays : 30;
         });
 
+        services.AddStripeSubscriptions(configuration, environment);
+        services.AddSubscriptionInvitationSender(configuration, environment);
+        var invitationProtection = services.AddDataProtection().SetApplicationName("HealthManager");
+        if (environment.IsEnvironment("Testing"))
+            invitationProtection.UseEphemeralDataProtectionProvider();
+        if (environment.IsStaging())
+        {
+            var keyPath = configuration["SUBSCRIPTION_KEY_DIRECTORY"];
+            if (string.IsNullOrWhiteSpace(keyPath) || !Path.IsPathFullyQualified(keyPath))
+                throw new InvalidOperationException("Staging requires a persistent SUBSCRIPTION_KEY_DIRECTORY.");
+            invitationProtection.SetApplicationName("HealthManager.Staging")
+                .PersistKeysToFileSystem(new DirectoryInfo(keyPath));
+        }
+        services.AddSingleton<ISubscriptionInvitationTokens, SubscriptionInvitationTokens>();
         services.AddHttpContextAccessor();
         services.AddScoped<ITenantProvider, RequestTenantProvider>();
         services.AddScoped<IPasswordHasher, PasswordHasher>();

@@ -10,6 +10,7 @@ public static class DependencyInjection
         services.AddScoped<AuthService>();
         services.AddSingleton(TimeProvider.System);
         services.AddScoped<ClinicAccessService>();
+        services.AddScoped<SubscriptionService>();
         services.AddScoped<PlatformSubscriptionsService>();
         services.AddScoped<UserManagementService>();
         services.AddScoped<ClinicProvisioningService>();

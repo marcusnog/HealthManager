@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using HealthManager.Api;
 using HealthManager.Api.Hubs;
 using HealthManager.Application;
 using HealthManager.Infrastructure;
@@ -26,6 +27,13 @@ builder.Services
 
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddHealthChecks();
+var sandbox = builder.Environment.IsDevelopment() || builder.Environment.IsEnvironment("Testing") ||
+    (builder.Environment.IsStaging() && builder.Configuration["STRIPE_SUBSCRIPTIONS_STAGING_ENABLED"] == "true");
+if (sandbox)
+{
+    builder.Services.AddHostedService<SubscriptionSignupCleanup>();
+    builder.Services.AddHostedService<SubscriptionInvitationDelivery>();
+}
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
@@ -34,6 +42,18 @@ builder.Services.AddRateLimiter(options =>
     options.AddPolicy("receivable-delete", context => RateLimitPartition.GetFixedWindowLimiter(
         context.RequestServices.GetRequiredService<ITenantProvider>().ClinicId?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromMinutes(15), QueueLimit = 0 }));
+    options.AddPolicy("subscription-signup", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromMinutes(15), QueueLimit = 0 }));
+    options.AddPolicy("subscription-complete", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(15), QueueLimit = 0 }));
+    options.AddPolicy("subscription-resend", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromMinutes(15), QueueLimit = 0 }));
+    options.AddPolicy("subscription-sync", context => RateLimitPartition.GetFixedWindowLimiter(
+        Guid.TryParse(context.User.FindFirst("clinic_id")?.Value, out var clinicId) ? clinicId.ToString("D") : "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
     options.AddPolicy("report-assistant", context => RateLimitPartition.GetFixedWindowLimiter(
         context.RequestServices.GetRequiredService<ITenantProvider>().ClinicId?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(10), QueueLimit = 0 }));
@@ -104,6 +124,8 @@ app.UseCors();
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseMiddleware<HealthManager.Api.ClinicAccessMiddleware>();
+if (sandbox)
+    app.UseMiddleware<SubscriptionAccessMiddleware>();
 app.UseRateLimiter();
 app.MapControllers();
 app.MapHub<PaymentHub>("/hubs/payments");
