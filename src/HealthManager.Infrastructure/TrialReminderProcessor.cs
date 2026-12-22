@@ -37,12 +37,14 @@ public sealed class TrialReminderProcessor(
     {
         if (http.HttpContext is not null)
             throw new InvalidOperationException("Trial reminders cannot run in a request.");
-        if (!options.Configured) return 0;
-
+        await PublishAvailabilityAsync(ct);
         var sent = 0;
         foreach (var days in TrialReminderSchedule.Windows)
         {
             var now = clock.GetUtcNow();
+            await DiscardIneligibleManualAsync(now, days, ct);
+            if (!options.Configured) continue;
+
             var batch = await Eligible(now, days)
                 .Where(r => !db.TrialReminderDeliveries.IgnoreQueryFilters().Any(d =>
                     d.Sequence == 0 && d.SubscriptionId == r.SubscriptionId && d.TrialEndsAt == r.End &&
@@ -55,20 +57,92 @@ public sealed class TrialReminderProcessor(
                 if (await DeliverAsync(recipient, days, ct)) sent++;
             }
             // Each confirmed resend has its own row. A manual request is claimed only once.
-            var manual = await (from d in db.TrialReminderDeliveries.IgnoreQueryFilters()
-                                join r in Eligible(clock.GetUtcNow(), days) on d.SubscriptionId equals r.SubscriptionId
-                                where d.DeletedAt == null && d.Sequence > 0 && d.RequestedBy != null && d.Attempts == 0 &&
-                                      d.SentAt == null && d.NextAttemptAt <= now && d.DaysBefore == days &&
-                                      d.ClinicId == r.ClinicId && d.UserId == r.UserId && d.TrialEndsAt == r.End
-                                orderby d.CreatedAt, d.Id
-                                select new { Delivery = d, Recipient = r }).Take(BatchSize).ToListAsync(ct);
-            foreach (var item in manual)
+            now = clock.GetUtcNow();
+            var eligible = Eligible(now, days);
+            var manual = await PendingManual(days)
+                .Where(d => d.NextAttemptAt <= now && eligible.Any(r => r.SubscriptionId == d.SubscriptionId &&
+                    r.ClinicId == d.ClinicId && r.UserId == d.UserId && r.End == d.TrialEndsAt))
+                .OrderBy(d => d.CreatedAt).ThenBy(d => d.Id).Take(BatchSize).ToListAsync(ct);
+            foreach (var delivery in manual)
             {
                 ct.ThrowIfCancellationRequested();
-                if (await ClaimAndSendAsync(item.Delivery, item.Recipient, days, ct)) sent++;
+                var recipient = await FindRecipientAsync(delivery, ct);
+                if (recipient is null)
+                    await SkipManualAsync(delivery, ct);
+                else if (await ClaimAndSendAsync(delivery, recipient, days, ct))
+                    sent++;
             }
         }
         return sent;
+    }
+
+    private async Task PublishAvailabilityAsync(CancellationToken ct)
+    {
+        var now = clock.GetUtcNow();
+        DateTimeOffset? until = options.Configured ? now.Add(TrialReminderWorkerAvailability.Validity) : null;
+        if (db.Database.IsNpgsql())
+        {
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO "TrialReminderWorkerAvailabilities" ("Id", "CheckedAt", "AvailableUntil")
+                VALUES ({TrialReminderWorkerAvailability.SingletonId}, {now}, {until})
+                ON CONFLICT ("Id") DO UPDATE
+                SET "CheckedAt" = EXCLUDED."CheckedAt", "AvailableUntil" = EXCLUDED."AvailableUntil"
+                """, ct);
+            return;
+        }
+
+        var signal = await db.TrialReminderWorkerAvailabilities.FindAsync(
+            [TrialReminderWorkerAvailability.SingletonId], ct);
+        if (signal is null)
+        {
+            signal = new TrialReminderWorkerAvailability();
+            db.TrialReminderWorkerAvailabilities.Add(signal);
+        }
+        signal.CheckedAt = now;
+        signal.AvailableUntil = until;
+        await db.SaveChangesAsync(ct);
+    }
+
+    private IQueryable<TrialReminderDelivery> PendingManual(int days) =>
+        db.TrialReminderDeliveries.IgnoreQueryFilters()
+            .Where(d => d.DeletedAt == null && d.Sequence > 0 && d.RequestedBy != null &&
+                d.Attempts == 0 && d.SentAt == null && d.SkippedAt == null && d.DaysBefore == days);
+
+    private async Task DiscardIneligibleManualAsync(DateTimeOffset now, int days, CancellationToken ct)
+    {
+        // Independent of the send batch so eligible queued rows cannot delay obsolete work.
+        var eligible = Eligible(now, days);
+        var obsolete = await PendingManual(days)
+            .Where(d => !eligible.Any(r => r.SubscriptionId == d.SubscriptionId &&
+                r.ClinicId == d.ClinicId && r.UserId == d.UserId && r.End == d.TrialEndsAt))
+            .OrderBy(d => d.CreatedAt).ThenBy(d => d.Id).Take(BatchSize).ToListAsync(ct);
+        foreach (var delivery in obsolete)
+        {
+            ct.ThrowIfCancellationRequested();
+            await SkipManualAsync(delivery, ct);
+        }
+    }
+
+    private Task<Recipient?> FindRecipientAsync(TrialReminderDelivery delivery, CancellationToken ct) =>
+        Eligible(clock.GetUtcNow(), delivery.DaysBefore)
+            .SingleOrDefaultAsync(r => r.SubscriptionId == delivery.SubscriptionId &&
+                r.ClinicId == delivery.ClinicId && r.UserId == delivery.UserId && r.End == delivery.TrialEndsAt, ct);
+
+    private async Task SkipManualAsync(TrialReminderDelivery delivery, CancellationToken ct)
+    {
+        delivery.SkippedAt = clock.GetUtcNow();
+        delivery.NextAttemptAt = delivery.TrialEndsAt;
+        delivery.Attempts = 0;
+        delivery.LastAttemptAt = null;
+        delivery.Revision = Guid.NewGuid();
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            db.Entry(delivery).State = EntityState.Detached;
+        }
     }
 
     private async Task<bool> DeliverAsync(Recipient recipient, int days, CancellationToken ct)
@@ -116,7 +190,12 @@ public sealed class TrialReminderProcessor(
             .Where(r => r.SubscriptionId == recipient.SubscriptionId && r.ClinicId == recipient.ClinicId &&
                 r.UserId == recipient.UserId && r.End == recipient.End)
             .Select(r => r.Email).SingleOrDefaultAsync(ct);
-        if (email is null) return false;
+        if (email is null)
+        {
+            if (delivery.Sequence > 0)
+                await SkipManualAsync(delivery, ct);
+            return false;
+        }
         try
         {
             await mailer.SendAsync(email, recipient.End, days, ct);

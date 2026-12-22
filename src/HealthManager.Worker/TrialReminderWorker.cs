@@ -14,7 +14,6 @@ public sealed class TrialReminderWorker(
                 logger.LogWarning("Trial reminder email disabled. SMTP configuration is incomplete.");
             else
                 logger.LogInformation("Trial reminder email disabled.");
-            return;
         }
 
         using var timer = new PeriodicTimer(TimeSpan.FromMinutes(5));

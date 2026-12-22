@@ -8,7 +8,7 @@ namespace HealthManager.Application;
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ResendTrialReminderRequest(Guid Revision);
 public sealed record TrialReminderQueued(Guid Id);
-public sealed record TrialReminderHistory(IReadOnlyList<TrialReminderEntry> Items, int TotalCount, int Page, int PageSize);
+public sealed record TrialReminderHistory(IReadOnlyList<TrialReminderEntry> Items, int TotalCount, int Page, int PageSize, bool ResendAvailable);
 public sealed record TrialReminderEntry(
     Guid Id, Guid Revision, string? MaskedEmail, DateTimeOffset TrialEndsAt, int DaysBefore, bool Manual,
     DateTimeOffset RecordedAt, int Attempts, DateTimeOffset? LastAttemptAt, DateTimeOffset? SentAt,
@@ -46,7 +46,7 @@ public sealed partial class PlatformSubscriptionsService
                        other.DaysBefore == d.DaysBefore && other.Sequence > d.Sequence));
     }
 
-    private static TrialReminderEntry Describe(ReminderRow row, DateTimeOffset now)
+    private static TrialReminderEntry Describe(ReminderRow row, DateTimeOffset now, bool resendAvailable)
     {
         var d = row.Delivery;
         var manual = d.Sequence > 0;
@@ -54,19 +54,28 @@ public sealed partial class PlatformSubscriptionsService
         var incomplete = d.SentAt == null && d.Attempts > 0 && d.LastAttemptAt != null && d.FailedAt == null;
         var exhausted = manual || d.Attempts >= TrialReminderDelivery.MaxAutomaticAttempts;
         var status = d.SentAt != null ? "sent"
+            : d.SkippedAt != null ? "skipped"
             : incomplete && d.NextAttemptAt > now ? "sending"
             : incomplete && exhausted ? "unknown"
             : d.Attempts > 0 && exhausted ? "failed"
-            : !current ? "skipped"
+            : manual && now >= d.TrialEndsAt.AddDays(1 - d.DaysBefore) ? "skipped"
+            : !manual && !current ? "skipped"
             : d.Attempts == 0 ? "queued" : "retrying";
         var completed = status is "sent" or "failed";
         var availableAt = (d.SentAt ?? d.FailedAt ?? d.UpdatedAt).AddMinutes(15);
-        var eligible = current && completed && !row.Superseded;
+        var eligible = resendAvailable && current && completed && !row.Superseded;
         return new(d.Id, d.Revision, MaskEmail(row.Email), d.TrialEndsAt, d.DaysBefore, manual,
             d.CreatedAt, d.Attempts, d.LastAttemptAt, d.SentAt, status,
             status == "retrying" ? d.NextAttemptAt : null, eligible && now >= availableAt,
             eligible && now < availableAt && TrialReminderSchedule.DaysBefore(d.TrialEndsAt, availableAt) == d.DaysBefore
                 ? availableAt : null);
+    }
+
+    private async Task<bool> WorkerAvailableAsync(DateTimeOffset now, CancellationToken ct)
+    {
+        var signal = await db.TrialReminderWorkerAvailabilities.AsNoTracking()
+            .SingleOrDefaultAsync(x => x.Id == TrialReminderWorkerAvailability.SingletonId, ct);
+        return signal?.IsAvailable(now) == true;
     }
 
     public async Task<TrialReminderHistory> ListRemindersAsync(Guid id, int page, CancellationToken ct)
@@ -77,10 +86,11 @@ public sealed partial class PlatformSubscriptionsService
         var query = (await RemindersAsync(id, ct)).AsNoTracking();
         var count = await query.CountAsync(ct);
         var offset = (long)(page - 1) * pageSize;
-        if (offset >= count) return new([], count, page, pageSize);
-        var rows = await query.Skip((int)offset).Take(pageSize).ToListAsync(ct);
         var now = clock.GetUtcNow();
-        return new(rows.Select(row => Describe(row, now)).ToList(), count, page, pageSize);
+        var available = await WorkerAvailableAsync(now, ct);
+        if (offset >= count) return new([], count, page, pageSize, available);
+        var rows = await query.Skip((int)offset).Take(pageSize).ToListAsync(ct);
+        return new(rows.Select(row => Describe(row, now, available)).ToList(), count, page, pageSize, available);
     }
 
     public async Task<TrialReminderQueued> ResendReminderAsync(
@@ -93,7 +103,8 @@ public sealed partial class PlatformSubscriptionsService
             ?? throw new KeyNotFoundException("Aviso não encontrado.");
         var previous = row.Delivery;
         var now = clock.GetUtcNow();
-        if (previous.Revision != request.Revision || !Describe(row, now).CanResend)
+        if (previous.Revision != request.Revision ||
+            !Describe(row, now, await WorkerAvailableAsync(now, ct)).CanResend)
             throw new DbUpdateConcurrencyException("Reenvio indisponível. Atualize o histórico.");
 
         // Rotate the previous row in the same transaction as the queue entry and audit log.

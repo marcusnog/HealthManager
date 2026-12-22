@@ -11,6 +11,7 @@ public sealed class TrialReminderDelivery : TenantEntity
     public Guid? RequestedBy { get; set; }
     public DateTimeOffset? LastAttemptAt { get; set; }
     public DateTimeOffset? FailedAt { get; set; }
+    public DateTimeOffset? SkippedAt { get; set; }
     public int Attempts { get; set; }
     public DateTimeOffset NextAttemptAt { get; set; }
     public DateTimeOffset? SentAt { get; set; }

@@ -503,7 +503,13 @@
   requestedBy: Guid? (PlatformAdmin for manual requests)
   lastAttemptAt: DateTimeOffset?
   failedAt: DateTimeOffset?
+  skippedAt: DateTimeOffset? (terminal manual discard; no SMTP attempt)
   unique: [subscriptionId, trialEndsAt, daysBefore, userId, sequence]
+
+- TrialReminderWorkerAvailability:
+  id: int (singleton 1; global, no tenant)
+  checkedAt: DateTimeOffset
+  availableUntil: DateTimeOffset? (null when disabled; at most ten minutes after checkedAt)
 
 - ClinicSubscription:
   id: Guid

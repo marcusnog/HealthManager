@@ -139,9 +139,9 @@ ClinicalEntry:
 TrialReminderDelivery:
   initial: claimed
   transitions:
-    - "Automatic sequence zero uses the normal lease and retry policy. A manual request starts queued with attempts zero, then a single claim changes it to sending. An obsolete request is skipped. Manual SMTP acceptance or failure is terminal. An interrupted manual attempt after lease expiry is unknown."
+    - "Automatic sequence zero uses the normal lease and retry policy. A manual request starts queued with attempts zero, then a single claim changes it to sending. An obsolete request is durably skipped by the Worker before SMTP, including when email is disabled; do not count a claim discarded before sending as an attempt. A skipped manual request can never be revived. Set nextAttemptAt to the original trial end so earlier Worker versions cannot reclaim it within the window. History may infer skipped for a definitively closed window; otherwise pending manual requests stay queued until the Worker decides. Manual SMTP acceptance or failure is terminal. An interrupted manual attempt after lease expiry is unknown."
     - "Claim a currently eligible reminder before SMTP, increment attempts and rotate the concurrency revision."
-    - "On SMTP acceptance set sentAt. On failure defer nextAttemptAt. A crashed claim is eligible after its lease expires."
+    - "On SMTP acceptance set sentAt. On failure defer nextAttemptAt. A crashed automatic claim is eligible after its lease expires; a manual claim without a recorded outcome remains uncertain after the lease expires."
     - "Stop on success, ineligibility, a changed trial end, a closed window or five attempts."
 
 ClinicSubscription:

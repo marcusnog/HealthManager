@@ -4674,6 +4674,10 @@
             "pageSize"
           ],
           "properties": {
+            "resendAvailable": {
+              "type": "boolean",
+              "description": "Worker availability for manual resends; false if disabled or no fresh signal."
+            },
             "items": {
               "type": "array",
               "items": {

@@ -1973,6 +1973,9 @@ namespace HealthManager.Infrastructure.Persistence.Migrations
                     b.Property<int>("Sequence")
                         .HasColumnType("integer");
 
+                    b.Property<DateTimeOffset?>("SkippedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<Guid>("SubscriptionId")
                         .HasColumnType("uuid");
 
@@ -1994,6 +1997,22 @@ namespace HealthManager.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("UX_TrialReminderDelivery_Sequence");
 
                     b.ToTable("TrialReminderDeliveries");
+                });
+
+            modelBuilder.Entity("HealthManager.Domain.TrialReminderWorkerAvailability", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset?>("AvailableUntil")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("CheckedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("TrialReminderWorkerAvailabilities");
                 });
 
             modelBuilder.Entity("HealthManager.Domain.User", b =>
