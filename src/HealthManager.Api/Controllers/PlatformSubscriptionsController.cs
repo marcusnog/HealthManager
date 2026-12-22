@@ -9,6 +9,18 @@ namespace HealthManager.Api.Controllers;
 [Route("platform/subscriptions")]
 public sealed class PlatformSubscriptionsController(PlatformSubscriptionsService service) : ControllerBase
 {
+    [HttpGet("trial-history", Name = "ListTrialHistory")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<ActionResult<TrialHistoryResponse>> TrialHistory(CancellationToken ct,
+        [FromQuery] Guid? subscriptionId = null, [FromQuery] string? action = null,
+        [FromQuery] string? search = null, [FromQuery] int page = 1)
+    {
+        if (InvalidFilters("subscriptionId", "action", "search", "page"))
+            return BadRequest(new ProblemDetails { Status = 400, Detail = "Filtro ou página inválidos." });
+
+        return await service.ListTrialHistoryAsync(subscriptionId, action, search, page, ct);
+    }
+
     [HttpGet("{id:guid}/reminders", Name = "ListTrialReminders")]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public async Task<ActionResult<TrialReminderHistory>> Reminders(Guid id, CancellationToken ct, [FromQuery] int page = 1)
