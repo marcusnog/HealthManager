@@ -68,3 +68,9 @@ platform_subscription_auth:
   expiring_trials: "GET /platform/subscriptions/expiring-trials requires PlatformAdminOnly plus verified platform role and actor ID in the service. No-store, no clinic contact data."
   expired_trials: "GET /platform/subscriptions/expired-trials requires PlatformAdminOnly and verified platform role and actor ID in service. No-store. Existing POST trial authorization, concurrency and audit rules apply to reactivation."
   platform: "GET /platform/subscriptions requires PlatformAdminOnly and verified platform role in the service; cross-clinic results expose masked emails and local records only. Existing clinic authorization and sessions are preserved."
+
+subscription_auth:
+  public: "Availability, signup, invitation completion and resend are anonymous; signup/complete/resend rate-limited by remote IP. Resend always returns 202 and enforces per-email cooldown. Webhook requires verified Stripe raw-body signature and test mode."
+  invited_admin: "A paid signup does not create a login yet. Email supplies a purpose-bound 24h authenticated Data Protection token with signup id and invitation version; completion validates it and rechecks Stripe, consumes it atomically with creation of clinic and Admin. Admin email is the checkout email."
+  tenant: "Current subscription and billing portal require ClinicAdmin and resolve the clinic from validated JWT clinic_id."
+  restriction: "Clinic staff retain auth and subscription access when canceled or unpaid; other protected CRM endpoints return subscription_required (403)."

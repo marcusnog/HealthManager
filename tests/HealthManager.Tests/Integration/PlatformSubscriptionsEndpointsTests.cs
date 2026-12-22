@@ -191,10 +191,15 @@ public sealed class PlatformSubscriptionsEndpointsTests
             await db.SaveChangesAsync();
         });
         (await admin.GetAsync("/patients")).StatusCode.Should().Be(HttpStatusCode.OK);
-        (await anonymous.GetAsync("/subscriptions/availability")).StatusCode.Should().Be(HttpStatusCode.NotFound);
-        (await anonymous.GetAsync("/subscriptions/current")).StatusCode.Should().Be(HttpStatusCode.NotFound);
-        foreach (var endpoint in new[] { "/subscriptions/signups", "/subscriptions/complete", "/subscriptions/resend", "/subscriptions/sync", "/subscriptions/portal", "/webhooks/stripe/subscriptions" })
-            (await anonymous.PostAsync(endpoint, null)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        var availability = await anonymous.GetFromJsonAsync<SubscriptionAvailabilityResponse>("/subscriptions/availability");
+        availability!.Enabled.Should().BeFalse();
+        (await anonymous.GetAsync("/subscriptions/current")).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        (await anonymous.PostAsync("/webhooks/stripe/subscriptions", null)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        foreach (var endpoint in new[] { "/subscriptions/sync", "/subscriptions/portal" })
+        {
+            (await anonymous.PostAsync(endpoint, null)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+            (await admin.PostAsync(endpoint, null)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        }
 
         await factory.WithDbContextAsync(async db =>
         {

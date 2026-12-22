@@ -3,6 +3,7 @@ using HealthManager.Application;
 using HealthManager.Domain;
 using HealthManager.Infrastructure.Integrations;
 using HealthManager.Infrastructure.Persistence;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -31,6 +32,12 @@ public static class DependencyInjection
             options.RefreshTokenDays = int.TryParse(configuration["JWT_REFRESH_TOKEN_DAYS"], out var refreshDays) ? refreshDays : 30;
         });
 
+        services.AddStripeSubscriptions(configuration, environment);
+        services.AddSubscriptionInvitationSender(configuration, environment);
+        var invitationProtection = services.AddDataProtection().SetApplicationName("HealthManager");
+        if (environment.IsEnvironment("Testing"))
+            invitationProtection.UseEphemeralDataProtectionProvider();
+        services.AddSingleton<ISubscriptionInvitationTokens, SubscriptionInvitationTokens>();
         services.AddHttpContextAccessor();
         services.AddScoped<ITenantProvider, RequestTenantProvider>();
         services.AddScoped<IPasswordHasher, PasswordHasher>();

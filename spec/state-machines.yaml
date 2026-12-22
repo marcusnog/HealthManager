@@ -160,3 +160,16 @@ ClinicSubscription:
           guard: "PlatformAdmin reactivates at or after the recorded trial end, with matching revision."
   invariant:
     - "Manual changes keep a finite end, cancelAtPeriodEnd true and a new revision. The Worker ignores canceled records."
+
+StripeSandboxClinicSubscription:
+  source: "Stripe retrieval; clinic link is created only when a verified invitation is completed with an active paid subscription."
+  active: "CRM allowed, including cancellation scheduled at period end."
+  past_due: "CRM allowed; payment pending."
+  canceled: "CRM restricted."
+  unpaid: "CRM restricted."
+
+PendingSubscriptionSignup:
+  open_unpaid: "Checkout pending; may close on verified unpaid expiration or 24h reference deadline."
+  paid_invited: "Verified paid subscription linked; invitation queued while active, retries and resends remain pending. Only complete with active subscription and valid token. Canceled or incomplete_expired closes the signup permanently; other non-active states remain open for reconciliation."
+  consumed: "Clinic and Admin created atomically, invitation invalidated."
+  closed: "Expired unpaid signup, terminal subscription cancellation or completed onboarding; cannot be reused."

@@ -14,7 +14,7 @@ using Microsoft.Extensions.Logging;
 
 namespace HealthManager.Tests.Integration;
 
-public sealed class ApiTestFactory(string? whatsAppSecret = "test-meta-app-secret") : WebApplicationFactory<Program>
+public sealed class ApiTestFactory(string? whatsAppSecret = "test-meta-app-secret", ISubscriptionGateway? subscriptionGateway = null, ISubscriptionInvitationSender? invitationSender = null, string? postgresConnectionString = null) : WebApplicationFactory<Program>
 {
     private readonly string databaseName = $"healthmanager-tests-{Guid.NewGuid()}";
 
@@ -31,11 +31,15 @@ public sealed class ApiTestFactory(string? whatsAppSecret = "test-meta-app-secre
         {
             config.AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["USE_INMEMORY_DATABASE"] = "true",
+                ["USE_INMEMORY_DATABASE"] = postgresConnectionString is null ? "true" : "false",
+                ["DATABASE_URL"] = postgresConnectionString,
                 ["INMEMORY_DATABASE_NAME"] = databaseName,
                 ["SENTRY_DSN"] = "",
                 ["WHATSAPP_APP_SECRET"] = whatsAppSecret,
                 ["WHATSAPP_VERIFY_TOKEN"] = "test-meta-verify-token",
+                ["STRIPE_SANDBOX_SECRET_KEY"] = "",
+                ["STRIPE_SUBSCRIPTIONS_WEBHOOK_SECRET"] = "",
+                ["SUBSCRIPTION_LOCAL_MAILBOX_ONLY"] = "true",
                 ["ANTHROPIC_API_KEY"] = ""
             });
         });
@@ -43,6 +47,10 @@ public sealed class ApiTestFactory(string? whatsAppSecret = "test-meta-app-secre
         builder.ConfigureServices(services =>
         {
             services.Replace(ServiceDescriptor.Singleton<IStorageService, FakeStorageService>());
+            if (subscriptionGateway is not null)
+                services.Replace(ServiceDescriptor.Singleton(subscriptionGateway));
+            if (invitationSender is not null)
+                services.Replace(ServiceDescriptor.Singleton(invitationSender));
             ConfigureTestServices?.Invoke(services);
         });
     }
