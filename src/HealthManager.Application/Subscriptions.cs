@@ -19,6 +19,7 @@ public interface ISubscriptionGateway
 
 public interface ISubscriptionInvitationSender
 {
+    bool AllowsRecipient(string email) => true;
     Task SendAsync(string recipient, string plan, string cycle, string token, DateTimeOffset expiresAt, CancellationToken ct);
 }
 
@@ -64,6 +65,8 @@ public sealed class SubscriptionService(
         RequireEnabled();
         await CleanupExpiredAsync(ct);
         var email = NormalizeEmail(request.AdminEmail);
+        if (!sender.AllowsRecipient(email))
+            throw new InvalidOperationException("A homologação aceita somente o endereço de teste autorizado.");
         var attemptDigest = request.AttemptId is { } attempt && attempt != Guid.Empty
             ? Convert.ToHexString(SHA256.HashData(attempt.ToByteArray())) : null;
         if (await UserExistsAsync(email, ct))
@@ -170,7 +173,7 @@ public sealed class SubscriptionService(
         if (invitation is null || invitation.ExpiresAt <= now)
             throw InvalidInvitation();
         var signup = await db.PendingSubscriptionSignups.SingleOrDefaultAsync(x => x.Id == invitation.SignupId, ct);
-        if (signup is null || signup.ClosedAt.HasValue || signup.ConsumedAt.HasValue || !signup.PaidAt.HasValue ||
+        if (signup is null || !sender.AllowsRecipient(signup.AdminEmail) || signup.ClosedAt.HasValue || signup.ConsumedAt.HasValue || !signup.PaidAt.HasValue ||
             signup.InvitationVersion != invitation.Version || !signup.InvitationExpiresAt.HasValue || signup.InvitationExpiresAt <= now ||
             string.IsNullOrWhiteSpace(signup.StripeSubscriptionId) || string.IsNullOrWhiteSpace(signup.StripeCustomerId) ||
             string.IsNullOrWhiteSpace(signup.StripeCheckoutSessionId))
@@ -202,6 +205,7 @@ public sealed class SubscriptionService(
         RequireEnabled();
         var now = DateTimeOffset.UtcNow;
         var email = NormalizeEmail(request.AdminEmail);
+        if (!sender.AllowsRecipient(email)) return;
         var signup = await db.PendingSubscriptionSignups.SingleOrDefaultAsync(x => x.AdminEmail == email && x.ClosedAt == null && x.PaidAt != null, ct);
         if (signup is null || signup.StripeStatus != "active" || signup.InvitationLeaseUntil > now ||
             signup.InvitationLastRequestedAt > now.AddMinutes(-5)) return;

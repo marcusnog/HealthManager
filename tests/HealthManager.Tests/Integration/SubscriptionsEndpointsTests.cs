@@ -5,6 +5,7 @@ using System.Text;
 using System.Threading.Channels;
 using FluentAssertions;
 using HealthManager.Application;
+using HealthManager.Infrastructure.Integrations;
 using HealthManager.Domain;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
@@ -506,6 +507,53 @@ public sealed class SubscriptionsEndpointsTests
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             return await messages.Reader.ReadAsync(timeout.Token);
         }
+    }
+
+    [Fact]
+    public async Task StagingRequiresOptInAndOnlyAcceptsItsSenderBeforeCreatingCheckout()
+    {
+        var config = new Microsoft.Extensions.Configuration.ConfigurationManager
+        {
+            ["SUBSCRIPTION_SMTP_FROM"] = Email, ["SUBSCRIPTION_SMTP_PORT"] = "587",
+            ["SUBSCRIPTION_SMTP_HOST"] = "smtp.example.invalid", ["SUBSCRIPTION_SMTP_USERNAME"] = Email,
+            ["SUBSCRIPTION_SMTP_PASSWORD"] = "fixture", ["STRIPE_SANDBOX_SECRET_KEY"] = "sk_test_fixture",
+            ["STRIPE_SUBSCRIPTIONS_WEBHOOK_SECRET"] = "whsec_fixture",
+            ["STRIPE_SUBSCRIPTIONS_FRONTEND_ORIGIN"] = "http://127.0.0.1:3021"
+        };
+        var environment = new SandboxHost { EnvironmentName = "Staging" };
+        bool Enabled() => StripeSubscriptionOptions.FromConfiguration(config, environment).Enabled;
+        Enabled().Should().BeFalse();
+        config["STRIPE_SUBSCRIPTIONS_STAGING_ENABLED"] = "true";
+        Enabled().Should().BeTrue();
+        environment.EnvironmentName = "Production";
+        Enabled().Should().BeFalse();
+        environment.EnvironmentName = "Staging";
+        var opts = SubscriptionInvitationOptions.FromConfiguration(config, "Staging");
+        opts.AllowLocalPickup.Should().BeFalse();
+        config["SUBSCRIPTION_SMTP_PASSWORD"] = null;
+        Enabled().Should().BeFalse();
+        var sender = new SubscriptionInvitationSender(opts);
+        sender.AllowsRecipient(Email.ToUpperInvariant()).Should().BeTrue();
+        const string other = "other@example.invalid";
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            sender.SendAsync(other, "essencial", "monthly", "fixture", DateTimeOffset.UtcNow.AddHours(1), default));
+        var gateway = new FakeGateway();
+        await using var factory = new ApiTestFactory(subscriptionGateway: gateway, invitationSender: sender);
+        using var client = factory.CreateClient();
+        (await client.PostAsJsonAsync("/subscriptions/signups", Signup with { AdminEmail = other })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await client.PostAsJsonAsync("/subscriptions/resend", new SubscriptionResendRequest(other))).StatusCode.Should().Be(HttpStatusCode.Accepted);
+        gateway.References.Should().BeEmpty();
+        (await client.PostAsJsonAsync("/subscriptions/signups", Signup)).StatusCode.Should().Be(HttpStatusCode.OK);
+        gateway.References.Should().ContainSingle();
+    }
+
+    private sealed class SandboxHost : Microsoft.Extensions.Hosting.IHostEnvironment
+    {
+        public string EnvironmentName { get; set; } = "Staging";
+        public string ApplicationName { get; set; } = "HealthManager";
+        public string ContentRootPath { get; set; } = "";
+        public Microsoft.Extensions.FileProviders.IFileProvider ContentRootFileProvider { get; set; } =
+            new Microsoft.Extensions.FileProviders.NullFileProvider();
     }
 
     private sealed class FakeGateway : ISubscriptionGateway

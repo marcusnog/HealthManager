@@ -29,6 +29,14 @@ public sealed class SubscriptionInvitationOptions
     public string? SmtpUsername { get; init; }
     public string? SmtpPassword { get; init; }
     public bool AllowLocalPickup { get; init; }
+    public bool SenderOnly { get; init; }
+
+    public bool StagingReady => SenderOnly && !AllowLocalPickup &&
+        MailAddress.TryCreate(SmtpFrom, out var address) && address.Address == SmtpFrom &&
+        !string.IsNullOrWhiteSpace(SmtpHost) && !string.IsNullOrWhiteSpace(SmtpUsername) &&
+        !string.IsNullOrWhiteSpace(SmtpPassword) &&
+        int.TryParse(SmtpPort ?? "587", NumberStyles.None, CultureInfo.InvariantCulture, out var port) &&
+        port is > 0 and <= 65535 and not 465;
     public string PickupDirectory { get; init; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HealthManager", "stripe-mailbox");
 
     public bool SmtpRequested => SmtpHost is not null || SmtpPort is not null || SmtpFrom is not null || SmtpUsername is not null || SmtpPassword is not null;
@@ -44,15 +52,20 @@ public sealed class SubscriptionInvitationOptions
         SmtpFrom = LocalOnly(configuration) ? null : configuration["SUBSCRIPTION_SMTP_FROM"],
         SmtpUsername = LocalOnly(configuration) ? null : configuration["SUBSCRIPTION_SMTP_USERNAME"],
         SmtpPassword = LocalOnly(configuration) ? null : configuration["SUBSCRIPTION_SMTP_PASSWORD"],
+        SenderOnly = environment.Equals(Environments.Staging, StringComparison.OrdinalIgnoreCase),
         AllowLocalPickup = environment.Equals(Environments.Development, StringComparison.OrdinalIgnoreCase) || environment.Equals("Testing", StringComparison.OrdinalIgnoreCase)
     };
 }
 
 public sealed class SubscriptionInvitationSender(SubscriptionInvitationOptions options) : ISubscriptionInvitationSender
 {
+    public bool AllowsRecipient(string email) => !options.SenderOnly ||
+        options.StagingReady && string.Equals(email, options.SmtpFrom, StringComparison.OrdinalIgnoreCase);
+
     public async Task SendAsync(string recipient, string plan, string cycle, string token, DateTimeOffset expiresAt, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
+        if (!AllowsRecipient(recipient)) throw new InvalidOperationException("Destinatário de homologação não autorizado.");
         if (string.IsNullOrWhiteSpace(token)) throw new InvalidOperationException("Token do convite de cadastro inválido.");
         var registrationLink = CreateRegistrationLink();
         var link = $"{registrationLink}#token={Uri.EscapeDataString(token)}";

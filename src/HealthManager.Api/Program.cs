@@ -27,7 +27,9 @@ builder.Services
 
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddHealthChecks();
-if (builder.Environment.IsDevelopment() || builder.Environment.IsEnvironment("Testing"))
+var sandbox = builder.Environment.IsDevelopment() || builder.Environment.IsEnvironment("Testing") ||
+    (builder.Environment.IsStaging() && builder.Configuration["STRIPE_SUBSCRIPTIONS_STAGING_ENABLED"] == "true");
+if (sandbox)
 {
     builder.Services.AddHostedService<SubscriptionSignupCleanup>();
     builder.Services.AddHostedService<SubscriptionInvitationDelivery>();
@@ -122,7 +124,7 @@ app.UseCors();
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseMiddleware<HealthManager.Api.ClinicAccessMiddleware>();
-if (app.Environment.IsDevelopment() || app.Environment.IsEnvironment("Testing"))
+if (sandbox)
     app.UseMiddleware<SubscriptionAccessMiddleware>();
 app.UseRateLimiter();
 app.MapControllers();

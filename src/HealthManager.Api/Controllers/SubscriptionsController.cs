@@ -12,7 +12,7 @@ namespace HealthManager.Api.Controllers;
 [Route("subscriptions")]
 public sealed class SubscriptionsController(SubscriptionService service, IWebHostEnvironment environment) : ControllerBase
 {
-    private bool SandboxEnabled => (environment.IsDevelopment() || environment.IsEnvironment("Testing")) && service.Enabled;
+    private bool SandboxEnabled => (environment.IsDevelopment() || environment.IsEnvironment("Testing") || environment.IsStaging()) && service.Enabled;
 
     [AllowAnonymous]
     [HttpGet("availability", Name = "SubscriptionAvailability")]
@@ -52,7 +52,7 @@ public sealed class SubscriptionsController(SubscriptionService service, IWebHos
     public async Task<ActionResult<CurrentSubscriptionResponse>> Current(CancellationToken ct)
     {
         if (!Guid.TryParse(User.FindFirstValue("clinic_id"), out var id)) return Forbid();
-        if (!environment.IsDevelopment() && !environment.IsEnvironment("Testing")) return NotFound();
+        if (!environment.IsDevelopment() && !environment.IsEnvironment("Testing") && !SandboxEnabled) return NotFound();
         var result = await service.CurrentAsync(id, ct);
         return result with { PortalAvailable = SandboxEnabled && result.PortalAvailable };
     }

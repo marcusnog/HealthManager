@@ -2,6 +2,14 @@
 
 O fluxo fica disponível apenas em Development ou Testing com chave secreta de teste, segredo do webhook e origem válida. Production mantém o checkout e o envio de convites bloqueados. Os testes locais gerenciados pelo PlatformAdmin continuam independentes.
 
+## Homologação privada
+
+Em Staging, use PostgreSQL exclusivo em DATABASE_URL, JWT_SECRET próprio e um volume persistente em SUBSCRIPTION_KEY_DIRECTORY para os convites. A inicialização aplica as migrações e ignora os usuários de demonstração. O anel de chaves precisa de proteção no armazenamento e de backup junto com o banco.
+
+Para liberar o checkout de teste, configure STRIPE_SUBSCRIPTIONS_STAGING_ENABLED=true, STRIPE_SANDBOX_SECRET_KEY, STRIPE_SUBSCRIPTIONS_WEBHOOK_SECRET, STRIPE_SUBSCRIPTIONS_FRONTEND_ORIGIN e os campos SUBSCRIPTION_SMTP_HOST, SUBSCRIPTION_SMTP_PORT, SUBSCRIPTION_SMTP_FROM, SUBSCRIPTION_SMTP_USERNAME e SUBSCRIPTION_SMTP_PASSWORD via Secrets. O SMTP usa STARTTLS. O único endereço permitido para contratação e convite é o remetente. Em Production o checkout permanece desabilitado.
+
+O frontend privado usa API_PROXY_TARGET apontando para a API do mesmo ambiente. Encaminhe eventos de teste para /webhooks/stripe/subscriptions diretamente na API. O acesso ao site e ao convite requer o túnel SSH na porta correspondente à origem configurada. Nunca encaminhe o webhook de homologação para produção. Para suspender a contratação, desabilite o opt-in e reinicie a API de homologação.
+
 ## Validação offline
 
 - Na API, execute `dotnet test HealthManager.sln --filter "FullyQualifiedName~Subscription"`. O teste de integração simula as respostas HTTP da Stripe, entrega uma mensagem em uma caixa temporária, consome o convite e verifica o login. Para incluir o teste de reinício, configure `HEALTHMANAGER_TEST_POSTGRES` apontando para uma instância isolada com permissão para criar e excluir o banco temporário.

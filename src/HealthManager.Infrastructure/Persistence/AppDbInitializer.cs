@@ -25,6 +25,10 @@ public static class AppDbInitializer
             await dbContext.Database.EnsureCreatedAsync(cancellationToken);
         }
 
+        if (scope.ServiceProvider.GetService<Microsoft.Extensions.Hosting.IHostEnvironment>()?.EnvironmentName
+            .Equals("Staging", StringComparison.OrdinalIgnoreCase) == true)
+            return;
+
         if (await dbContext.Users.IgnoreQueryFilters().AnyAsync(cancellationToken))
         {
             logger.LogInformation("Seed skipped because data already exists.");

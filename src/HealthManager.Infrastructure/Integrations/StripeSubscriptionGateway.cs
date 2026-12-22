@@ -42,7 +42,9 @@ public sealed class StripeSubscriptionOptions
         SecretKey = configuration["STRIPE_SANDBOX_SECRET_KEY"],
         WebhookSecret = configuration["STRIPE_SUBSCRIPTIONS_WEBHOOK_SECRET"],
         FrontendOrigin = configuration["STRIPE_SUBSCRIPTIONS_FRONTEND_ORIGIN"],
-        SandboxEnvironment = environment.IsDevelopment() || environment.IsEnvironment("Testing")
+        SandboxEnvironment = environment.IsDevelopment() || environment.IsEnvironment("Testing") ||
+            (environment.IsStaging() && configuration["STRIPE_SUBSCRIPTIONS_STAGING_ENABLED"] == "true" &&
+             SubscriptionInvitationOptions.FromConfiguration(configuration, environment.EnvironmentName).StagingReady)
     };
 }
 
