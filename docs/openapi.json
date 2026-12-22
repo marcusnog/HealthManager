@@ -10,6 +10,124 @@
     }
   ],
   "paths": {
+    "/platform/subscriptions/{id}/reminders": {
+      "get": {
+        "tags": [
+          "PlatformSubscriptions"
+        ],
+        "operationId": "ListTrialReminders",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 1,
+              "default": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Trial reminders, newest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrialReminderHistory"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid parameters"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "PlatformAdmin only"
+          },
+          "404": {
+            "description": "Local trial or reminder unavailable"
+          }
+        }
+      }
+    },
+    "/platform/subscriptions/{id}/reminders/{deliveryId}/resend": {
+      "post": {
+        "tags": [
+          "PlatformSubscriptions"
+        ],
+        "operationId": "ResendTrialReminder",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "deliveryId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResendTrialReminderRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Manual resend queued for the Worker",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrialReminderQueued"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid parameters"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "PlatformAdmin only"
+          },
+          "404": {
+            "description": "Local trial or reminder unavailable"
+          },
+          "409": {
+            "description": "Reminder changed or is not eligible"
+          }
+        }
+      }
+    },
     "/platform/subscriptions/{id}/trial": {
       "post": {
         "tags": [
@@ -4544,6 +4662,139 @@
             "checkedAt": {
               "type": "string",
               "format": "date-time"
+            }
+          }
+        },
+        "TrialReminderHistory": {
+          "type": "object",
+          "required": [
+            "items",
+            "totalCount",
+            "page",
+            "pageSize"
+          ],
+          "properties": {
+            "items": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/TrialReminderEntry"
+              }
+            },
+            "totalCount": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "page": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "pageSize": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        },
+        "TrialReminderEntry": {
+          "type": "object",
+          "required": [
+            "id",
+            "revision",
+            "maskedEmail",
+            "trialEndsAt",
+            "daysBefore",
+            "manual",
+            "recordedAt",
+            "attempts",
+            "lastAttemptAt",
+            "sentAt",
+            "status",
+            "nextAttemptAt",
+            "canResend",
+            "resendAfter"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "revision": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maskedEmail": {
+              "type": "string",
+              "nullable": true
+            },
+            "trialEndsAt": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "daysBefore": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "manual": {
+              "type": "boolean"
+            },
+            "recordedAt": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "attempts": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "lastAttemptAt": {
+              "type": "string",
+              "format": "date-time",
+              "nullable": true
+            },
+            "sentAt": {
+              "type": "string",
+              "format": "date-time",
+              "nullable": true
+            },
+            "status": {
+              "type": "string",
+              "description": "queued, sending, retrying, sent (SMTP accepted), failed, skipped or unknown"
+            },
+            "nextAttemptAt": {
+              "type": "string",
+              "format": "date-time",
+              "nullable": true
+            },
+            "canResend": {
+              "type": "boolean"
+            },
+            "resendAfter": {
+              "type": "string",
+              "format": "date-time",
+              "nullable": true
+            }
+          }
+        },
+        "ResendTrialReminderRequest": {
+          "type": "object",
+          "required": [
+            "revision"
+          ],
+          "properties": {
+            "revision": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "additionalProperties": false
+        },
+        "TrialReminderQueued": {
+          "type": "object",
+          "required": [
+            "id"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
             }
           }
         },

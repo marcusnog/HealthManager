@@ -9,6 +9,17 @@ namespace HealthManager.Api.Controllers;
 [Route("platform/subscriptions")]
 public sealed class PlatformSubscriptionsController(PlatformSubscriptionsService service) : ControllerBase
 {
+    [HttpGet("{id:guid}/reminders", Name = "ListTrialReminders")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<ActionResult<TrialReminderHistory>> Reminders(Guid id, CancellationToken ct, [FromQuery] int page = 1)
+        => Ok(await service.ListRemindersAsync(id, page, ct));
+
+    [HttpPost("{id:guid}/reminders/{deliveryId:guid}/resend", Name = "ResendTrialReminder")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<ActionResult<TrialReminderQueued>> Resend(Guid id, Guid deliveryId,
+        [FromBody] ResendTrialReminderRequest request, CancellationToken ct)
+        => Accepted(await service.ResendReminderAsync(id, deliveryId, request, ct));
+
     [HttpPost("{id:guid}/trial", Name = "ManageLocalTrial")]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public async Task<ActionResult<LocalTrialResult>> ManageTrial(Guid id, [FromBody] ManageLocalTrialRequest request, CancellationToken ct)

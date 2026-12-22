@@ -33,7 +33,7 @@ public sealed record PlatformSubscriptionsSummary(int ActiveCount, int PendingRe
 
 public sealed record PlatformSubscriptionsResponse(IReadOnlyList<PlatformSubscriptionItem> Items, int TotalCount, int Page, int PageSize, PlatformSubscriptionsSummary Summary);
 
-public sealed class PlatformSubscriptionsService(IApplicationDbContext db, ITenantProvider tenant, TimeProvider clock)
+public sealed partial class PlatformSubscriptionsService(IApplicationDbContext db, ITenantProvider tenant, TimeProvider clock)
 {
     private static readonly string[] KnownStripeStatuses = ["active", "past_due", "canceled", "unpaid", "incomplete", "incomplete_expired", "trialing", "paused"];
 

@@ -62,5 +62,6 @@ staff_session_validation: "JWT validation reloads the active, non-deleted user b
 platform_subscription_auth:
   clinic: "Require a verified clinic_id from the staff JWT. An expired local trial returns 403 subscription_required for CRM and new payment hub connections. Login, refresh, logout, change-password and the no-store clinic access check remain available. The patient portal and PlatformAdmin are independent."
   reminders: "The clinic access check may include the current trial reminder day for the verified staff clinic. Reminder mail recipients are active Admin users of that clinic only."
+  trial_history: "Viewing trial reminder history and requesting a resend require PlatformAdminOnly and a verified platform actor. Match subscription, clinic and delivery on the server. Ignore clinic headers for target selection."
   trial_management: "POST /platform/subscriptions/{id}/trial requires PlatformAdminOnly plus service-level platform and actor checks. Derive clinic from the existing local subscription. Administrative access does not depend on a clinic header."
   platform: "GET /platform/subscriptions requires PlatformAdminOnly and verified platform role in the service; cross-clinic results expose masked emails and local records only. Existing clinic authorization and sessions are preserved."

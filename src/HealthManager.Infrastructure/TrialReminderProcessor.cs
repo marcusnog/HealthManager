@@ -12,7 +12,7 @@ public sealed class TrialReminderProcessor(
     AppDbContext db, IHttpContextAccessor http, TimeProvider clock,
     TrialReminderOptions options, ITrialReminderMailer mailer, ILogger<TrialReminderProcessor> logger)
 {
-    private const int MaxAttempts = 5;
+    private const int MaxAttempts = TrialReminderDelivery.MaxAutomaticAttempts;
     private const int BatchSize = 25;
 
     // This query is worker-only. Join administrators to their own clinic explicitly.
@@ -45,7 +45,7 @@ public sealed class TrialReminderProcessor(
             var now = clock.GetUtcNow();
             var batch = await Eligible(now, days)
                 .Where(r => !db.TrialReminderDeliveries.IgnoreQueryFilters().Any(d =>
-                    d.SubscriptionId == r.SubscriptionId && d.TrialEndsAt == r.End &&
+                    d.Sequence == 0 && d.SubscriptionId == r.SubscriptionId && d.TrialEndsAt == r.End &&
                     d.UserId == r.UserId && d.DaysBefore == days &&
                     (d.DeletedAt != null || d.SentAt != null || d.Attempts >= MaxAttempts || d.NextAttemptAt > now)))
                 .OrderBy(r => r.End).ThenBy(r => r.UserId).Take(BatchSize).ToListAsync(ct);
@@ -53,6 +53,19 @@ public sealed class TrialReminderProcessor(
             {
                 ct.ThrowIfCancellationRequested();
                 if (await DeliverAsync(recipient, days, ct)) sent++;
+            }
+            // Each confirmed resend has its own row. A manual request is claimed only once.
+            var manual = await (from d in db.TrialReminderDeliveries.IgnoreQueryFilters()
+                                join r in Eligible(clock.GetUtcNow(), days) on d.SubscriptionId equals r.SubscriptionId
+                                where d.DeletedAt == null && d.Sequence > 0 && d.RequestedBy != null && d.Attempts == 0 &&
+                                      d.SentAt == null && d.NextAttemptAt <= now && d.DaysBefore == days &&
+                                      d.ClinicId == r.ClinicId && d.UserId == r.UserId && d.TrialEndsAt == r.End
+                                orderby d.CreatedAt, d.Id
+                                select new { Delivery = d, Recipient = r }).Take(BatchSize).ToListAsync(ct);
+            foreach (var item in manual)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (await ClaimAndSendAsync(item.Delivery, item.Recipient, days, ct)) sent++;
             }
         }
         return sent;
@@ -62,7 +75,7 @@ public sealed class TrialReminderProcessor(
     {
         var now = clock.GetUtcNow();
         var delivery = await db.TrialReminderDeliveries.IgnoreQueryFilters().SingleOrDefaultAsync(d =>
-            d.SubscriptionId == recipient.SubscriptionId && d.UserId == recipient.UserId &&
+            d.Sequence == 0 && d.SubscriptionId == recipient.SubscriptionId && d.UserId == recipient.UserId &&
             d.TrialEndsAt == recipient.End && d.DaysBefore == days, ct);
         if (delivery is null)
         {
@@ -76,6 +89,14 @@ public sealed class TrialReminderProcessor(
         else if (delivery.DeletedAt != null || delivery.SentAt != null || delivery.NextAttemptAt > now ||
                  delivery.Attempts >= MaxAttempts) return false;
 
+        return await ClaimAndSendAsync(delivery, recipient, days, ct);
+    }
+
+    private async Task<bool> ClaimAndSendAsync(TrialReminderDelivery delivery, Recipient recipient, int days, CancellationToken ct)
+    {
+        var now = clock.GetUtcNow();
+        delivery.LastAttemptAt = now;
+        delivery.FailedAt = null;
         delivery.Attempts++;
         delivery.NextAttemptAt = now.AddMinutes(5);
         delivery.Revision = Guid.NewGuid();
@@ -103,9 +124,10 @@ public sealed class TrialReminderProcessor(
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
-            delivery.NextAttemptAt = clock.GetUtcNow().AddMinutes(15);
+            delivery.FailedAt = clock.GetUtcNow();
+            delivery.NextAttemptAt = delivery.FailedAt.Value.AddMinutes(15);
             logger.LogWarning("Trial reminder attempt {Attempt} of {Limit} failed ({ErrorType}).",
-                delivery.Attempts, MaxAttempts, ex.GetType().Name);
+                delivery.Attempts, delivery.Sequence == 0 ? MaxAttempts : 1, ex.GetType().Name);
         }
         delivery.Revision = Guid.NewGuid();
         await db.SaveChangesAsync(CancellationToken.None);
