@@ -10,6 +10,82 @@
     }
   ],
   "paths": {
+    "/platform/subscriptions/trial-history": {
+      "get": {
+        "operationId": "ListTrialHistory",
+        "tags": [
+          "PlatformSubscriptions"
+        ],
+        "summary": "Histórico de reativações e prorrogações dos testes locais (PlatformAdmin)",
+        "parameters": [
+          {
+            "name": "subscriptionId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "action",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "reactivate",
+                "extend"
+              ]
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 1,
+              "default": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Alterações de prazo em ordem cronológica inversa",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrialHistoryResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Filtros inválidos"
+          },
+          "401": {
+            "description": "Não autenticado"
+          },
+          "403": {
+            "description": "Acesso restrito à plataforma"
+          },
+          "404": {
+            "description": "Teste local não encontrado"
+          }
+        }
+      }
+    },
     "/platform/subscriptions/{id}/reminders": {
       "get": {
         "tags": [
@@ -4945,6 +5021,87 @@
             "checkedAt": {
               "type": "string",
               "format": "date-time"
+            }
+          }
+        },
+        "TrialHistoryEntry": {
+          "type": "object",
+          "required": [
+            "id",
+            "clinicName",
+            "action",
+            "recordedAt",
+            "performedBy",
+            "days",
+            "previousEnd",
+            "newEnd"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "clinicName": {
+              "type": "string"
+            },
+            "action": {
+              "type": "string",
+              "enum": [
+                "reactivate",
+                "extend"
+              ]
+            },
+            "recordedAt": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "performedBy": {
+              "type": "string",
+              "nullable": true
+            },
+            "days": {
+              "type": "integer",
+              "format": "int32",
+              "nullable": true
+            },
+            "previousEnd": {
+              "type": "string",
+              "format": "date-time",
+              "nullable": true
+            },
+            "newEnd": {
+              "type": "string",
+              "format": "date-time",
+              "nullable": true
+            }
+          }
+        },
+        "TrialHistoryResponse": {
+          "type": "object",
+          "required": [
+            "items",
+            "totalCount",
+            "page",
+            "pageSize"
+          ],
+          "properties": {
+            "items": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/TrialHistoryEntry"
+              }
+            },
+            "totalCount": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "page": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "pageSize": {
+              "type": "integer",
+              "format": "int32"
             }
           }
         },

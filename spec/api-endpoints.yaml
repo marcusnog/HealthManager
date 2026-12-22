@@ -231,6 +231,7 @@ ReportAssistant:
   POST /assistant/chat: "{ messages: [{ role: user|assistant, content }] } -> { reply, reports: [{ reportId, title, from, to, rows: ReportRow[] }], suggestions: [{ reportId, title, reason }] }; 503 when disabled, 502 when the model provider fails, 429 over 30 requests per clinic per 10 min. See business-rules report_assistant [ClinicAdmin]"
 
 PlatformSubscriptions:
+  GET /platform/subscriptions/trial-history: "?subscriptionId (optional local UUID),action=reactivate|extend (optional),search (optional trimmed clinic name up to 100 chars),page=1 -> 200 TrialHistoryResponse { items: TrialHistoryEntry[] { id, clinicName, action, recordedAt, performedBy?, days?, previousEnd?, newEnd? }, totalCount, page, pageSize=10 }, 400 invalid filters, 401, 403, 404 unknown or nonlocal subscription [PlatformAdminOnly, no-store]"
   GET /platform/subscriptions/{id}/reminders: "?page=1 -> 200 TrialReminderHistory (10 per page, includes resendAvailable boolean on all pages), 400, 401, 403, 404 [PlatformAdminOnly, no-store]"
   POST /platform/subscriptions/{id}/reminders/{deliveryId}/resend: "{ revision: UUID } -> 202 { id } queued for Worker, 400, 401, 403, 404, 409 stale, ineligible or Worker unavailable [PlatformAdminOnly, no-store]"
   POST /platform/subscriptions/{id}/trial: "{ action: extend|reactivate, days: integer 1..365, revision: UUID } -> 200 { currentPeriodEnd }, 400 invalid input, 401 unauthenticated, 403 forbidden, 404 missing or nonlocal, 409 stale revision or invalid transition [PlatformAdminOnly]"
