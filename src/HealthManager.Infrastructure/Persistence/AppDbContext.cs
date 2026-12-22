@@ -17,6 +17,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ITenant
     public DbSet<ReportSourceRecord> ReportSourceRecords => Set<ReportSourceRecord>();
     public DbSet<PendingSubscriptionSignup> PendingSubscriptionSignups => Set<PendingSubscriptionSignup>();
     public DbSet<TrialReminderDelivery> TrialReminderDeliveries => Set<TrialReminderDelivery>();
+    public DbSet<TrialReminderWorkerAvailability> TrialReminderWorkerAvailabilities => Set<TrialReminderWorkerAvailability>();
     public DbSet<ClinicSubscription> ClinicSubscriptions => Set<ClinicSubscription>();
     public DbSet<Clinic> Clinics => Set<Clinic>();
     public DbSet<User> Users => Set<User>();
@@ -112,6 +113,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ITenant
         signup.Property(x => x.Plan).HasMaxLength(32);
         signup.Property(x => x.Cycle).HasMaxLength(16);
         signup.Property(x => x.StripeStatus).HasMaxLength(32);
+        modelBuilder.Entity<TrialReminderWorkerAvailability>().Property(x => x.Id).ValueGeneratedNever();
         var delivery = modelBuilder.Entity<TrialReminderDelivery>();
         delivery.HasQueryFilter(x => x.DeletedAt == null && (BypassTenantFilter || x.ClinicId == TenantClinicId));
         delivery.Property(x => x.ClinicId).IsRequired();

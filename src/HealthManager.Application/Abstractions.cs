@@ -44,6 +44,7 @@ public interface IApplicationDbContext
     DbSet<PendingSubscriptionSignup> PendingSubscriptionSignups { get; }
     DbSet<ClinicSubscription> ClinicSubscriptions { get; }
     DbSet<TrialReminderDelivery> TrialReminderDeliveries { get; }
+    DbSet<TrialReminderWorkerAvailability> TrialReminderWorkerAvailabilities { get; }
     DbSet<Clinic> Clinics { get; }
     DbSet<User> Users { get; }
     DbSet<Patient> Patients { get; }
