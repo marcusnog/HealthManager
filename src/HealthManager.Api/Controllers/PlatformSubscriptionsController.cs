@@ -25,6 +25,18 @@ public sealed class PlatformSubscriptionsController(PlatformSubscriptionsService
     public async Task<ActionResult<LocalTrialResult>> ManageTrial(Guid id, [FromBody] ManageLocalTrialRequest request, CancellationToken ct)
         => Ok(await service.ManageTrialAsync(id, request, ct));
 
+    [HttpGet("expiring-trials", Name = "ListExpiringTrials")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<ActionResult<ExpiringTrialsResponse>> ExpiringTrials(
+        CancellationToken ct, [FromQuery] int days = 30, [FromQuery] string? search = null,
+        [FromQuery] int page = 1, [FromQuery] int pageSize = 20)
+    {
+        if (InvalidFilters("days", "search", "page", "pageSize"))
+            return BadRequest(new ProblemDetails { Status = 400, Detail = "Filtro ou paginação inválidos." });
+
+        return await service.ListExpiringTrialsAsync(days, search, page, pageSize, ct);
+    }
+
     [HttpGet(Name = "ListPlatformSubscriptions")]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public async Task<ActionResult<PlatformSubscriptionsResponse>> List(
@@ -37,11 +49,13 @@ public sealed class PlatformSubscriptionsController(PlatformSubscriptionsService
         [FromQuery] string? status = null,
         [FromQuery] string? cycle = null)
     {
-        foreach (var name in new[] { "stage", "page", "pageSize", "search", "plan", "status", "cycle" })
-        {
-            if (Request.Query.TryGetValue(name, out var values) && (values.Count != 1 || (name != "search" && string.IsNullOrWhiteSpace(values[0]))))
-                return BadRequest(new ProblemDetails { Status = StatusCodes.Status400BadRequest, Detail = "Filtro ou paginação inválidos." });
-        }
+        if (InvalidFilters("stage", "page", "pageSize", "search", "plan", "status", "cycle"))
+            return BadRequest(new ProblemDetails { Status = 400, Detail = "Filtro ou paginação inválidos." });
+
         return await service.ListAsync(stage, page, pageSize, ct, search, plan, status, cycle);
     }
+
+    private bool InvalidFilters(params string[] names) =>
+        names.Any(name => Request.Query.TryGetValue(name, out var values)
+            && (values.Count != 1 || (name != "search" && string.IsNullOrWhiteSpace(values[0]))));
 }
