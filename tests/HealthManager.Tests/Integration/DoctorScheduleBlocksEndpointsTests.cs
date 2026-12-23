@@ -2,7 +2,6 @@ using System.Net;
 using System.Net.Http.Json;
 using FluentAssertions;
 using HealthManager.Domain;
-using Microsoft.AspNetCore.Mvc;
 
 namespace HealthManager.Tests.Integration;
 
@@ -24,7 +23,7 @@ public sealed class DoctorScheduleBlocksEndpointsTests
     };
 
     [Fact]
-    public async Task CloseAgenda_ShouldBlockBookingUntilReopened()
+    public async Task PersonalCommitment_ShouldAllowBookingAndRemainInAgenda()
     {
         await using var factory = new ApiTestFactory();
         using var client = await factory.CreateAuthenticatedClientAsync("admin@clinicaaurora.com", "ChangeMe123!");
@@ -45,17 +44,18 @@ public sealed class DoctorScheduleBlocksEndpointsTests
         var list = await client.GetFromJsonAsync<PagedBlocks>($"/doctor-schedule-blocks?doctorId={DoctorId}&from={day:yyyy-MM-dd}&to={day:yyyy-MM-dd}");
         list!.Items.Should().ContainSingle().Which.Id.Should().Be(block.Id);
 
-        var blocked = await client.PostAsJsonAsync("/appointments", Appointment(Day.AddMinutes(30)));
-        blocked.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-        (await blocked.Content.ReadFromJsonAsync<ProblemDetails>())!.Detail.Should().Contain("Agenda do medico fechada");
+        var booking = await client.PostAsJsonAsync("/appointments", Appointment(Day.AddMinutes(30)));
+        booking.StatusCode.Should().Be(HttpStatusCode.Created, await booking.Content.ReadAsStringAsync());
+        (await client.GetFromJsonAsync<PagedBlocks>($"/doctor-schedule-blocks?doctorId={DoctorId}&from={day:yyyy-MM-dd}&to={day:yyyy-MM-dd}"))!.Items.Should().ContainSingle().Which.Id.Should().Be(block.Id);
 
         (await client.DeleteAsync($"/doctor-schedule-blocks/{block.Id}")).StatusCode.Should().Be(HttpStatusCode.NoContent);
 
-        (await client.PostAsJsonAsync("/appointments", Appointment(Day.AddMinutes(30)))).StatusCode.Should().Be(HttpStatusCode.Created);
+        (await client.PostAsJsonAsync("/appointments", Appointment(Day.AddMinutes(30)))).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await client.PostAsJsonAsync("/appointments", Appointment(Day.AddHours(1)))).StatusCode.Should().Be(HttpStatusCode.Created);
     }
 
     [Fact]
-    public async Task Doctor_ShouldCloseOnlyOwnAgenda()
+    public async Task Doctor_ShouldManageOnlyOwnCommitments()
     {
         await using var factory = new ApiTestFactory();
         var otherDoctorId = Guid.NewGuid();

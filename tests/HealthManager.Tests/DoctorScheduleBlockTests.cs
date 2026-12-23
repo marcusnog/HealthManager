@@ -51,7 +51,7 @@ public sealed class DoctorScheduleBlockTests
     public async Task CreateAsync_ShouldNormalizeOffsetToUtcAndCountActiveConflicts()
     {
         var f = await Fixture.CreateAsync();
-        await f.Appointments().CreateAsync(f.NewAppointment(f.DoctorId, f.Start), CancellationToken.None);
+        var active = await f.Appointments().CreateAsync(f.NewAppointment(f.DoctorId, f.Start), CancellationToken.None);
         var cancelled = await f.Appointments().CreateAsync(f.NewAppointment(f.DoctorId, f.Start.AddHours(1), f.PatientB), CancellationToken.None);
         await f.Appointments().UpdateStatusAsync(cancelled.Id, new UpdateAppointmentStatusRequest(AppointmentStatus.Cancelled), CancellationToken.None);
 
@@ -63,7 +63,8 @@ public sealed class DoctorScheduleBlockTests
         response.StartAt.Should().Be(f.Start.AddHours(-1));
         response.Reason.Should().Be("Congresso");
         response.ConflictingAppointments.Should().Be(1);
-        f.Db.Appointments.Count(x => x.Status != AppointmentStatus.Cancelled).Should().Be(1);
+        f.Db.Appointments.Single(x => x.Id == active.Id).Status.Should().Be(AppointmentStatus.Scheduled);
+        f.Db.Appointments.Single(x => x.Id == cancelled.Id).Status.Should().Be(AppointmentStatus.Cancelled);
     }
 
     [Theory]
@@ -102,37 +103,40 @@ public sealed class DoctorScheduleBlockTests
     }
 
     [Fact]
-    public async Task AppointmentCreate_ShouldBeRejectedInsideBlockButAllowedAtBoundariesAndForOtherDoctors()
+    public async Task AppointmentCreate_ShouldAllowCommitmentOverlapAndPreservePatientConflict()
     {
         var f = await Fixture.CreateAsync();
         await f.Blocks().CreateAsync(new CreateScheduleBlockRequest(f.DoctorId, f.Start, f.Start.AddHours(2)), CancellationToken.None);
         var appointments = f.Appointments();
 
-        var inside = async () => await appointments.CreateAsync(f.NewAppointment(f.DoctorId, f.Start.AddMinutes(30)), CancellationToken.None);
-        await inside.Should().ThrowAsync<InvalidOperationException>().WithMessage("*Agenda do medico fechada*");
+        var inside = await appointments.CreateAsync(f.NewAppointment(f.DoctorId, f.Start.AddMinutes(30)), CancellationToken.None);
+        inside.Status.Should().Be(AppointmentStatus.Scheduled);
 
-        var straddling = async () => await appointments.CreateAsync(f.NewAppointment(f.DoctorId, f.Start.AddMinutes(-15)), CancellationToken.None);
-        await straddling.Should().ThrowAsync<InvalidOperationException>().WithMessage("*Agenda do medico fechada*");
+        var straddling = await appointments.CreateAsync(f.NewAppointment(f.DoctorId, f.Start.AddMinutes(-15), f.PatientB), CancellationToken.None);
+        straddling.Status.Should().Be(AppointmentStatus.Scheduled);
 
         await appointments.CreateAsync(f.NewAppointment(f.DoctorId, f.Start.AddMinutes(-30)), CancellationToken.None);
         await appointments.CreateAsync(f.NewAppointment(f.DoctorId, f.Start.AddHours(2), f.PatientB), CancellationToken.None);
         await appointments.CreateAsync(f.NewAppointment(f.OtherDoctorId, f.Start.AddMinutes(30)), CancellationToken.None);
+        var duplicate = async () => await appointments.CreateAsync(f.NewAppointment(f.DoctorId, f.Start.AddMinutes(30)), CancellationToken.None);
+        await duplicate.Should().ThrowAsync<InvalidOperationException>().WithMessage("*Conflito de horario*");
+        f.Db.DoctorScheduleBlocks.Count().Should().Be(1);
     }
 
     [Fact]
-    public async Task AppointmentCreateGroup_ShouldBeRejectedInsideBlock()
+    public async Task AppointmentCreateGroup_ShouldAllowCommitmentOverlap()
     {
         var f = await Fixture.CreateAsync();
         await f.Blocks().CreateAsync(new CreateScheduleBlockRequest(f.DoctorId, f.Start, f.Start.AddHours(2)), CancellationToken.None);
 
-        var action = async () => await f.Appointments().CreateGroupAsync(
+        var group = await f.Appointments().CreateGroupAsync(
             new CreateGroupAppointmentRequest([f.PatientId, f.PatientB], f.DoctorId, f.Start.AddMinutes(30), 30, null, f.TypeId, 0), CancellationToken.None);
 
-        await action.Should().ThrowAsync<InvalidOperationException>().WithMessage("*Agenda do medico fechada*");
+        group.Should().HaveCount(2).And.OnlyContain(x => x.Status == AppointmentStatus.Scheduled);
     }
 
     [Fact]
-    public async Task AppointmentUpdate_ShouldRejectMoveIntoBlockButAllowNotesOnlyEdits()
+    public async Task AppointmentUpdate_ShouldAllowTimeDoctorAndDurationChangesIntoCommitment()
     {
         var f = await Fixture.CreateAsync();
         var appointments = f.Appointments();
@@ -143,15 +147,18 @@ public sealed class DoctorScheduleBlockTests
         // Appointment already inside a block: editing notes/amount must still work.
         await appointments.UpdateAsync(inside.Id, new UpdateAppointmentRequest(null, null, null, "obs", null, 50), CancellationToken.None);
 
-        var move = async () => await appointments.UpdateAsync(outside.Id, new UpdateAppointmentRequest(null, f.Start.AddMinutes(60), null, null, null, null), CancellationToken.None);
-        await move.Should().ThrowAsync<InvalidOperationException>().WithMessage("*Agenda do medico fechada*");
+        var move = await appointments.UpdateAsync(outside.Id, new UpdateAppointmentRequest(null, f.Start.AddMinutes(60), null, null, null, null), CancellationToken.None);
+        move.StartAt.Should().Be(f.Start.AddMinutes(60));
 
-        var reassign = async () => await appointments.UpdateAsync(outside.Id, new UpdateAppointmentRequest(f.OtherDoctorId, null, null, null, null, null), CancellationToken.None);
-        await reassign.Should().NotThrowAsync();
+        await appointments.UpdateAsync(outside.Id, new UpdateAppointmentRequest(f.OtherDoctorId, null, null, null, null, null), CancellationToken.None);
+        var reassign = await appointments.UpdateAsync(outside.Id, new UpdateAppointmentRequest(f.DoctorId, null, null, null, null, null), CancellationToken.None);
+        reassign.DoctorId.Should().Be(f.DoctorId);
+        var extended = await appointments.UpdateAsync(outside.Id, new UpdateAppointmentRequest(null, null, 45, null, null, null), CancellationToken.None);
+        extended.EndAt.Should().Be(f.Start.AddMinutes(105));
     }
 
     [Fact]
-    public async Task ReactivatingCancelledAppointment_ShouldBlockOnlyScheduledAndConfirmed()
+    public async Task ReactivatingCancelledAppointment_ShouldAllowCommitmentOverlap()
     {
         var f = await Fixture.CreateAsync();
         var appointments = f.Appointments();
@@ -161,16 +168,19 @@ public sealed class DoctorScheduleBlockTests
         await appointments.UpdateStatusAsync(second.Id, new UpdateAppointmentStatusRequest(AppointmentStatus.Cancelled), CancellationToken.None);
         await f.Blocks().CreateAsync(new CreateScheduleBlockRequest(f.DoctorId, f.Start, f.Start.AddHours(3)), CancellationToken.None);
 
-        var reactivate = async () => await appointments.UpdateStatusAsync(first.Id, new UpdateAppointmentStatusRequest(AppointmentStatus.Scheduled), CancellationToken.None);
-        await reactivate.Should().ThrowAsync<InvalidOperationException>().WithMessage("*Agenda do medico fechada*");
+        var reactivate = await appointments.UpdateStatusAsync(first.Id, new UpdateAppointmentStatusRequest(AppointmentStatus.Scheduled), CancellationToken.None);
+        reactivate.Status.Should().Be(AppointmentStatus.Scheduled);
+        await appointments.UpdateStatusAsync(first.Id, new UpdateAppointmentStatusRequest(AppointmentStatus.Cancelled), CancellationToken.None);
+        var confirmed = await appointments.UpdateStatusAsync(first.Id, new UpdateAppointmentStatusRequest(AppointmentStatus.Confirmed), CancellationToken.None);
+        confirmed.Status.Should().Be(AppointmentStatus.Confirmed);
 
-        // Factual correction of a terminal state is not blocked.
+        // Factual correction of a terminal state is also allowed.
         var completed = await appointments.UpdateStatusAsync(second.Id, new UpdateAppointmentStatusRequest(AppointmentStatus.Completed), CancellationToken.None);
         completed.Status.Should().Be(AppointmentStatus.Completed);
     }
 
     [Fact]
-    public async Task DeleteAsync_ShouldReopenTheSchedule()
+    public async Task DeleteAsync_ShouldAllowRecreatingIdenticalCommitment()
     {
         var f = await Fixture.CreateAsync();
         var block = await f.Blocks().CreateAsync(new CreateScheduleBlockRequest(f.DoctorId, f.Start, f.Start.AddHours(2)), CancellationToken.None);

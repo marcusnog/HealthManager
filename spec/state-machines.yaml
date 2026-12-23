@@ -37,6 +37,7 @@ AppointmentStatus:
   invariant:
     - Cancelled appointments must be reactivated before editing
     - Different patients may overlap; the same patient cannot overlap with the same doctor
+    - Personal commitments (DoctorScheduleBlock) may overlap appointments in any status
     - Direct corrections preserve clinical records, applications and payments and are audited
     - Deletion is soft, audited and requires no clinical record, recorded payment or active payment intent; unpaid receivable is cancelled
   api_endpoints:

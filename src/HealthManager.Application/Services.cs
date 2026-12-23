@@ -805,7 +805,6 @@ public sealed class AppointmentService(
 
         var endAt = request.StartAt.AddMinutes(request.DurationMinutes == 0 ? 30 : request.DurationMinutes);
         ValidateBusinessHours(clinic, request.StartAt, endAt);
-        await EnsureDoctorScheduleOpenAsync(clinicId, request.DoctorId, request.StartAt, endAt, cancellationToken);
 
         var conflict = await dbContext.Appointments.AnyAsync(x =>
             x.ClinicId == clinicId &&
@@ -914,7 +913,6 @@ public sealed class AppointmentService(
 
         var endAt = request.StartAt.AddMinutes(request.DurationMinutes == 0 ? 30 : request.DurationMinutes);
         ValidateBusinessHours(clinic, request.StartAt, endAt);
-        await EnsureDoctorScheduleOpenAsync(clinicId, request.DoctorId, request.StartAt, endAt, cancellationToken);
         var conflict = await dbContext.Appointments.AnyAsync(x =>
             x.ClinicId == clinicId && x.DoctorId == request.DoctorId && patientIds.Contains(x.PatientId) && x.DeletedAt == null &&
             x.Status != AppointmentStatus.Cancelled && request.StartAt < x.EndAt && endAt > x.StartAt,
@@ -997,7 +995,6 @@ public sealed class AppointmentService(
                     ?? throw new KeyNotFoundException("Clinica nao encontrada.");
 
                 ValidateBusinessHours(clinic, targetStartAt, targetEndAt);
-                await EnsureDoctorScheduleOpenAsync(clinicId, targetDoctorId, targetStartAt, targetEndAt, cancellationToken);
 
                 var conflict = await dbContext.Appointments.AnyAsync(x =>
                     x.ClinicId == clinicId &&
@@ -1227,8 +1224,6 @@ public sealed class AppointmentService(
                 x.Status != AppointmentStatus.Cancelled &&
                 appointment.StartAt < x.EndAt && appointment.EndAt > x.StartAt, cancellationToken);
             if (conflict) throw new InvalidOperationException("Conflito de horario para o paciente selecionado.");
-            if (request.Status is AppointmentStatus.Scheduled or AppointmentStatus.Confirmed)
-                await EnsureDoctorScheduleOpenAsync(TenantGuard.RequireClinicId(tenantProvider), appointment.DoctorId, appointment.StartAt, appointment.EndAt, cancellationToken);
         }
 
         var receivable = await dbContext.Receivables.FirstOrDefaultAsync(x =>
@@ -1282,22 +1277,6 @@ public sealed class AppointmentService(
         return (
             new DateTimeOffset(TimeZoneInfo.ConvertTimeToUtc(localStart, zone)),
             new DateTimeOffset(TimeZoneInfo.ConvertTimeToUtc(localEnd, zone)));
-    }
-
-    private async Task EnsureDoctorScheduleOpenAsync(Guid clinicId, Guid doctorId, DateTimeOffset startAt, DateTimeOffset endAt, CancellationToken cancellationToken)
-    {
-        var start = startAt.ToUniversalTime();
-        var end = endAt.ToUniversalTime();
-        var closed = await dbContext.DoctorScheduleBlocks.AnyAsync(x =>
-            x.ClinicId == clinicId &&
-            x.DoctorId == doctorId &&
-            x.DeletedAt == null &&
-            x.StartAt < end &&
-            x.EndAt > start, cancellationToken);
-        if (closed)
-        {
-            throw new InvalidOperationException("Agenda do medico fechada neste periodo.");
-        }
     }
 
     private static void ValidateBusinessHours(Clinic clinic, DateTimeOffset startAt, DateTimeOffset endAt)
@@ -3383,11 +3362,11 @@ public sealed class DoctorScheduleBlockService(
         var start = request.StartAt.ToUniversalTime();
         var end = request.EndAt.ToUniversalTime();
         if (end <= start)
-            throw new InvalidOperationException("O fim do fechamento deve ser posterior ao inicio.");
+            throw new InvalidOperationException("O fim do compromisso deve ser posterior ao inicio.");
         if (end - start > MaxDuration)
-            throw new InvalidOperationException("O fechamento nao pode ultrapassar 92 dias.");
+            throw new InvalidOperationException("O compromisso nao pode ultrapassar 92 dias.");
         if (end <= DateTimeOffset.UtcNow)
-            throw new InvalidOperationException("O fechamento deve terminar no futuro.");
+            throw new InvalidOperationException("O compromisso deve terminar no futuro.");
 
         var reason = string.IsNullOrWhiteSpace(request.Reason) ? null : request.Reason.Trim();
         if (reason is { Length: > 200 })
@@ -3397,7 +3376,7 @@ public sealed class DoctorScheduleBlockService(
             x.ClinicId == clinicId && x.DoctorId == doctor.Id && x.DeletedAt == null &&
             x.StartAt == start && x.EndAt == end, cancellationToken);
         if (duplicate)
-            throw new InvalidOperationException("Ja existe um fechamento identico para este medico.");
+            throw new InvalidOperationException("Ja existe um compromisso identico para este medico.");
 
         var block = new DoctorScheduleBlock
         {
@@ -3432,7 +3411,7 @@ public sealed class DoctorScheduleBlockService(
         var clinicId = TenantGuard.RequireClinicId(tenantProvider);
         var block = await dbContext.DoctorScheduleBlocks
             .FirstOrDefaultAsync(x => x.Id == id && x.ClinicId == clinicId && x.DeletedAt == null, cancellationToken)
-            ?? throw new KeyNotFoundException("Fechamento nao encontrado.");
+            ?? throw new KeyNotFoundException("Compromisso nao encontrado.");
 
         if (tenantProvider.Role == UserRole.Doctor)
             await EnsureOwnDoctorAsync(clinicId, block.DoctorId, cancellationToken);
@@ -3463,7 +3442,7 @@ public sealed class DoctorScheduleBlockService(
             .Select(x => (Guid?)x.Id)
             .FirstOrDefaultAsync(cancellationToken);
         if (ownDoctorId != doctorId)
-            throw new ForbiddenAccessException("Medicos so podem gerenciar o fechamento da propria agenda.");
+            throw new ForbiddenAccessException("Medicos so podem gerenciar os compromissos da propria agenda.");
     }
 
     private static DateTimeOffset ClinicDayStartUtc(DateOnly date, TimeZoneInfo zone)
