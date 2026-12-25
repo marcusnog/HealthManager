@@ -83,6 +83,22 @@ Sem `FORWARDED_HEADERS_KNOWN_NETWORKS`, o limite por IP enxerga o endereço do p
 7. Conta Stripe ativada, preços finais e textos legais aprovados; SMTP com SPF e DKIM testado em provedores comuns.
 8. Homologar em Staging com chaves de teste: contratação nova, trial, recontratação, cancelamento, cartão recusado, 3DS, webhook perdido, reinício com convite pendente, renovação, `past_due`, `unpaid` e recuperação pelo portal (test clock).
 
+#### Resultados da homologação (Stripe de teste, 25/12/2026)
+
+Execução local com dados fictícios, API em modo `Test` e teste gratuito de 7 dias. Para o fim do teste, `trial_end` foi adiantado e a cobrança da fatura foi pedida manualmente; a Stripe cobra sozinha cerca de 1 hora depois de emitir a fatura.
+
+| Cenário | Cartão de teste | Resultado |
+|---|---|---|
+| Recusa na contratação | final 0002 | Checkout avisa e pede outro cartão; nenhuma assinatura criada |
+| Recusa no fim do teste | final 0341 | `past_due`; painel mostra "Pagamento pendente" e o acesso continua |
+| Recuperação pelo portal | final 4242 | "Pagar agora" quita a fatura; painel volta para "Ativa" pelo webhook |
+| 3DS na contratação, falha e nova tentativa | final 3184 | A falha mantém o cliente no checkout; ao autenticar, o teste começa e o convite é enviado |
+| 3DS na cobrança do fim do teste | final 3184 | `past_due`; o portal oferece "Confirmar", o cliente autentica e o painel volta para "Ativa" |
+
+Ainda sem homologação manual: recontratação, webhook perdido, reinício com convite pendente, `unpaid` e as novas tentativas automáticas (Smart Retries).
+
+Encerrar o teste com `trial_end=now` ou pelo painel devolve erro e desfaz a alteração quando o cartão é recusado. Para reproduzir a recusa, use um horário poucos minutos à frente.
+
 Os preços ficam em `SubscriptionCatalog.cs` e são iguais em teste e live. Definir o valor final antes da primeira venda: alterar depois impede a leitura das assinaturas antigas sem um catálogo `v2`.
 
 ### K3s
