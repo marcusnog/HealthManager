@@ -94,8 +94,16 @@ Execução local com dados fictícios, API em modo `Test` e teste gratuito de 7 
 | Recuperação pelo portal | final 4242 | "Pagar agora" quita a fatura; painel volta para "Ativa" pelo webhook |
 | 3DS na contratação, falha e nova tentativa | final 3184 | A falha mantém o cliente no checkout; ao autenticar, o teste começa e o convite é enviado |
 | 3DS na cobrança do fim do teste | final 3184 | `past_due`; o portal oferece "Confirmar", o cliente autentica e o painel volta para "Ativa" |
+| Cancelamento imediato na Stripe | — | Webhook bloqueia o acesso; a tela de suspensão oferece nova contratação |
+| Recontratação com troca de plano | final 4242 | Mesmo cliente Stripe, sem novo teste grátis, cobrança no ato; Profissional "Ativa" pelo webhook |
+| Novas tentativas (Smart Retries, relógio de teste) | `pm_card_chargeCustomerFail` | `past_due` na primeira recusa; após mais 8 tentativas em 2 semanas, `canceled` |
+| Webhook perdido na contratação | final 4242 | Com a API parada, o cadastro fica sem confirmação e sem convite, mesmo após religar; reenviar `checkout.session.completed` pela Stripe confirma e envia o convite |
+| Reinício com convite pendente | — | Com PostgreSQL, o convite enviado antes do reinício conclui o cadastro; login e assinatura "em teste" corretos |
+| Webhook de cancelamento perdido | — | O painel segue "em teste" até "Atualizar status", que lê `canceled` na Stripe e suspende o acesso |
 
-Ainda sem homologação manual: recontratação, webhook perdido, reinício com convite pendente, `unpaid` e as novas tentativas automáticas (Smart Retries).
+As novas tentativas foram verificadas só na Stripe: o relógio de teste usa um cliente próprio, sem vínculo com uma clínica do sistema. O bloqueio por `canceled` foi verificado na clínica vinculada. Configuração da área restrita: até 8 tentativas em 2 semanas e, no fim, cancelar a assinatura; com ela, `unpaid` não ocorre (o bloqueio nesse estado tem teste automatizado).
+
+Uma contratação cujo `checkout.session.completed` se perdeu não é recuperada pelo job: depende das novas entregas automáticas da Stripe ou do reenvio do evento. Nos testes locais, o Stripe CLI não repete entregas; por isso, o reenvio foi manual.
 
 Encerrar o teste com `trial_end=now` ou pelo painel devolve erro e desfaz a alteração quando o cartão é recusado. Para reproduzir a recusa, use um horário poucos minutos à frente.
 
