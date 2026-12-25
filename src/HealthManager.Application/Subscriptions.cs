@@ -15,12 +15,12 @@ public interface ISubscriptionGateway
     SubscriptionMode Mode => Enabled ? SubscriptionMode.Test : SubscriptionMode.Off;
     bool AcceptsNewContracts => Enabled;
     Task<CheckoutResolution> ResolveStuckCheckoutAsync(string checkoutId, CancellationToken ct) => Task.FromResult(CheckoutResolution.Unresolved);
-    Task<string> CreateCheckoutAsync(Guid reference, string adminEmail, string plan, string cycle, int trialDays, DateTimeOffset expiresAt, CancellationToken ct);
+    Task<CheckoutSession> CreateCheckoutAsync(Guid reference, string adminEmail, string plan, string cycle, int trialDays, DateTimeOffset expiresAt, CancellationToken ct);
     Task<SubscriptionWebhook?> ParseWebhookAsync(string body, string signature, CancellationToken ct);
     Task<SubscriptionCheckout?> GetCheckoutAsync(string checkoutId, CancellationToken ct);
     Task<SubscriptionState?> GetSubscriptionAsync(string subscriptionId, CancellationToken ct);
     Task<string> CreatePortalAsync(string customerId, CancellationToken ct);
-    Task<ClinicCheckoutSession> CreateClinicCheckoutAsync(Guid reference, string? customerId, string? adminEmail, string plan, string cycle, int trialDays, DateTimeOffset expiresAt, CancellationToken ct);
+    Task<CheckoutSession> CreateClinicCheckoutAsync(Guid reference, string? customerId, string? adminEmail, string plan, string cycle, int trialDays, DateTimeOffset expiresAt, CancellationToken ct);
     Task ExpireCheckoutAsync(string checkoutId, CancellationToken ct);
 }
 
@@ -50,7 +50,7 @@ public record SubscriptionCheckout(Guid Reference, string Email, bool Paid, bool
     public const string SignupFlow = "signup";
     public const string ClinicFlow = "clinic";
 }
-public record ClinicCheckoutSession(string Id, string Url);
+public record CheckoutSession(string Id, string Url);
 public sealed class SubscriptionConflictException(string message) : Exception(message);
 public record SubscriptionState(string SubscriptionId, string CustomerId, string Status, string Plan, string Cycle, DateTimeOffset? CurrentPeriodEnd, bool CancelAtPeriodEnd, bool Livemode,
     DateTimeOffset? TrialStart = null, DateTimeOffset? TrialEnd = null);
@@ -177,9 +177,13 @@ public sealed class SubscriptionService(
         var checkoutExpiry = signup.CreatedAt.AddHours(2);
         if (checkoutExpiry <= DateTimeOffset.UtcNow)
             throw new InvalidOperationException("A sessão de pagamento venceu. Aguarde a confirmação de expiração pelo Stripe para iniciar um novo cadastro (até 24 horas após a tentativa original).");
-        var url = await CallProviderAsync(() => gateway.CreateCheckoutAsync(signup.Id, signup.AdminEmail, signup.Plan, signup.Cycle, trialDays, checkoutExpiry, ct),
+        var session = await CallProviderAsync(() => gateway.CreateCheckoutAsync(signup.Id, signup.AdminEmail, signup.Plan, signup.Cycle, trialDays, checkoutExpiry, ct),
             "Não foi possível iniciar o pagamento.", ct);
-        return new SubscriptionSignupResponse(url);
+        // Stored before the URL is returned, so a payment whose webhook is lost can still be found.
+        // The revision stays: a parallel retry of the same attempt stores the same session.
+        signup.StripeCheckoutSessionId = session.Id;
+        await db.SaveChangesAsync(ct);
+        return new SubscriptionSignupResponse(session.Url);
     }
 
     public async Task HandleWebhookAsync(string body, string signature, CancellationToken ct)
@@ -472,6 +476,74 @@ public sealed class SubscriptionService(
         }
     }
 
+    /// <summary>Recovers a lost checkout webhook: without it a buyer would be charged and never invited.</summary>
+    public async Task RecoverSignupsAsync(CancellationToken ct)
+    {
+        if (!Enabled) return;
+        const int batch = 25;
+        var now = DateTimeOffset.UtcNow;
+        var newest = now.AddMinutes(-10);
+        var oldest = now.AddDays(-7);
+        // Closed rows count: the 24h deadline may have passed while the webhooks were failing.
+        var signups = db.PendingSubscriptionSignups.IgnoreQueryFilters().AsNoTracking()
+            .Where(x => x.DeletedAt == null && x.PaidAt == null && x.ConsumedAt == null && x.StripeSubscriptionId == null &&
+                x.StripeCheckoutSessionId != null && x.CreatedAt < newest && x.CreatedAt > oldest &&
+                !db.AuditLogs.Any(a => a.Action == "subscription.signup.unlinked" && a.EntityId == x.Id));
+        signups = Live
+            ? signups.Where(x => x.StripeCheckoutSessionId!.StartsWith("cs_live_"))
+            : signups.Where(x => !x.StripeCheckoutSessionId!.StartsWith("cs_live_"));
+        var pending = await signups.OrderBy(x => x.UpdatedAt).Select(x => new { x.Id, SessionId = x.StripeCheckoutSessionId! }).Take(batch).ToListAsync(ct);
+
+        foreach (var item in pending)
+        {
+            try { await RecoverSignupAsync(item.Id, item.SessionId, ct); }
+            catch (Exception) when (!ct.IsCancellationRequested)
+            {
+                logger.LogWarning("Signup {SignupId} could not be checked at the provider; it will be retried.", item.Id);
+            }
+            try
+            {
+                (db as DbContext)?.ChangeTracker.Clear();
+                if (await db.PendingSubscriptionSignups.AsTracking().SingleOrDefaultAsync(x => x.Id == item.Id, ct) is { } row)
+                    row.UpdatedAt = DateTimeOffset.UtcNow;
+                await db.SaveChangesAsync(ct);
+            }
+            catch (Exception) when (!ct.IsCancellationRequested)
+            {
+                logger.LogWarning("Signup {SignupId} could not be requeued.", item.Id);
+            }
+            (db as DbContext)?.ChangeTracker.Clear();
+        }
+    }
+
+    private async Task RecoverSignupAsync(Guid signupId, string sessionId, CancellationToken ct)
+    {
+        var session = await gateway.GetCheckoutAsync(sessionId, ct);
+        if (session is null || session.Livemode != Live || session.Flow != SubscriptionCheckout.SignupFlow || session.Reference != signupId)
+        {
+            logger.LogWarning("The checkout session of signup {SignupId} was not found or is not valid.", signupId);
+            return;
+        }
+        if (session.Divergent)
+        {
+            await RecordDivergentPaymentAsync(session, ct);
+            return;
+        }
+        if (session.State == "expired" && !session.Confirmed)
+        {
+            var signup = await db.PendingSubscriptionSignups.AsTracking().SingleAsync(x => x.Id == signupId, ct);
+            if (signup.PaidAt.HasValue) return;
+            if (signup.ClosedAt is null) CloseSignup(signup, DateTimeOffset.UtcNow);
+            signup.StripeCheckoutSessionId = null;
+            signup.Revision = Guid.NewGuid();
+            await db.SaveChangesAsync(ct);
+            return;
+        }
+        if (session.Confirmed)
+            logger.LogWarning("Signup {SignupId} was confirmed at the provider without a processed webhook; check the deliveries.", signupId);
+        await RecordPaymentAsync(sessionId, session, ct);
+    }
+
     // updatedAt is the queue position. Whatever a failed item left tracked is dropped first.
     private async Task MoveToEndOfQueueAsync(string subscriptionId, CancellationToken ct)
     {
@@ -597,7 +669,7 @@ public sealed class SubscriptionService(
         db.ClinicSubscriptionCheckouts.Add(checkout);
         await db.SaveChangesAsync(ct);
 
-        ClinicCheckoutSession created;
+        CheckoutSession created;
         try
         {
             var customer = IsLocalTrial(subscription) ? null : subscription.StripeCustomerId;

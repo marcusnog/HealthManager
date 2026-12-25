@@ -647,11 +647,11 @@ public sealed class SubscriptionLiveTests : IDisposable
         public ConcurrentDictionary<string, SubscriptionCheckout> Sessions { get; } = new();
         public ConcurrentDictionary<string, SubscriptionState> Subscriptions { get; } = new();
 
-        public Task<string> CreateCheckoutAsync(Guid reference, string adminEmail, string plan, string cycle, int trialDays, DateTimeOffset expiresAt, CancellationToken ct)
+        public Task<CheckoutSession> CreateCheckoutAsync(Guid reference, string adminEmail, string plan, string cycle, int trialDays, DateTimeOffset expiresAt, CancellationToken ct)
         {
-            if (SignupError is not null) return Task.FromException<string>(SignupError);
+            if (SignupError is not null) return Task.FromException<CheckoutSession>(SignupError);
             SignupReference = reference;
-            return Task.FromResult("https://checkout.stripe.test/signup");
+            return Task.FromResult(new CheckoutSession(IsLive ? "cs_live_signup" : "cs_test_signup", "https://checkout.stripe.test/signup"));
         }
 
         public void PaySignup(string session, Guid reference)
@@ -660,12 +660,12 @@ public sealed class SubscriptionLiveTests : IDisposable
             Subscriptions["sub_signup"] = new("sub_signup", "cus_signup", "active", "essencial", "monthly", DateTimeOffset.UtcNow.AddMonths(1), false, IsLive);
         }
 
-        public Task<ClinicCheckoutSession> CreateClinicCheckoutAsync(Guid reference, string? customerId, string? adminEmail, string plan, string cycle, int trialDays, DateTimeOffset expiresAt, CancellationToken ct)
+        public Task<CheckoutSession> CreateClinicCheckoutAsync(Guid reference, string? customerId, string? adminEmail, string plan, string cycle, int trialDays, DateTimeOffset expiresAt, CancellationToken ct)
         {
             var id = (IsLive ? "cs_live_" : "cs_test_") + (CreationQueue.Count + 1);
             CreationQueue.Enqueue(id);
             Sessions[id] = new(reference, adminEmail ?? "", false, IsLive, "", "", plan, cycle, SubscriptionCheckout.ClinicFlow, "open", "https://checkout.stripe.test/" + id, TrialDays: trialDays);
-            return Task.FromResult(new ClinicCheckoutSession(id, "https://checkout.stripe.test/" + id));
+            return Task.FromResult(new CheckoutSession(id, "https://checkout.stripe.test/" + id));
         }
 
         public void Pay(string session)

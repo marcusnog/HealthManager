@@ -871,11 +871,11 @@ public sealed class SubscriptionsEndpointsTests
         public ConcurrentQueue<string> SubscriptionReads { get; } = new();
         public Func<string, CancellationToken, Task<SubscriptionState?>>? ReadOverride { get; set; }
         public Func<string, CancellationToken, Task<string>>? PortalOverride { get; set; }
-        public Task<string> CreateCheckoutAsync(Guid reference, string adminEmail, string plan, string cycle, int trialDays, DateTimeOffset expiresAt, CancellationToken ct)
+        public Task<CheckoutSession> CreateCheckoutAsync(Guid reference, string adminEmail, string plan, string cycle, int trialDays, DateTimeOffset expiresAt, CancellationToken ct)
         {
             Reference = reference;
             References.Add(reference);
-            return Task.FromResult("https://checkout.stripe.test/session");
+            return Task.FromResult(new CheckoutSession("cs_test", "https://checkout.stripe.test/session"));
         }
         public Task<SubscriptionWebhook?> ParseWebhookAsync(string body, string signature, CancellationToken ct)
         {
@@ -893,7 +893,7 @@ public sealed class SubscriptionsEndpointsTests
             PortalCustomer = customerId;
             return PortalOverride?.Invoke(customerId, ct) ?? Task.FromResult("https://billing.stripe.test/session");
         }
-        public Task<ClinicCheckoutSession> CreateClinicCheckoutAsync(Guid reference, string? customerId, string? adminEmail, string plan, string cycle, int trialDays, DateTimeOffset expiresAt, CancellationToken ct) =>
+        public Task<CheckoutSession> CreateClinicCheckoutAsync(Guid reference, string? customerId, string? adminEmail, string plan, string cycle, int trialDays, DateTimeOffset expiresAt, CancellationToken ct) =>
             throw new NotSupportedException();
         public Task ExpireCheckoutAsync(string checkoutId, CancellationToken ct) => throw new NotSupportedException();
     }

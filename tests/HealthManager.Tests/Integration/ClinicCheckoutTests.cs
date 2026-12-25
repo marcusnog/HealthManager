@@ -608,14 +608,14 @@ public sealed class ClinicCheckoutTests
             Subscriptions[paid.SubscriptionId] = State(paid.SubscriptionId, customer, "active", paid.Plan, paid.Cycle);
         }
 
-        public Task<ClinicCheckoutSession> CreateClinicCheckoutAsync(Guid reference, string? customerId, string? adminEmail, string plan, string cycle, int trialDays, DateTimeOffset expiresAt, CancellationToken ct)
+        public Task<CheckoutSession> CreateClinicCheckoutAsync(Guid reference, string? customerId, string? adminEmail, string plan, string cycle, int trialDays, DateTimeOffset expiresAt, CancellationToken ct)
         {
-            if (CreateError is not null) return Task.FromException<ClinicCheckoutSession>(CreateError);
+            if (CreateError is not null) return Task.FromException<CheckoutSession>(CreateError);
             Creations.Enqueue((reference, customerId, adminEmail));
             var id = $"cs_test_{Creations.Count}";
             var url = "https://checkout.stripe.test/" + id;
             Sessions[id] = new(reference, adminEmail ?? "", false, false, "", "", plan, cycle, SubscriptionCheckout.ClinicFlow, "open", url, TrialDays: trialDays);
-            return Task.FromResult(new ClinicCheckoutSession(id, url));
+            return Task.FromResult(new CheckoutSession(id, url));
         }
 
         public Task ExpireCheckoutAsync(string checkoutId, CancellationToken ct)
@@ -647,7 +647,7 @@ public sealed class ClinicCheckoutTests
             return Task.FromResult<SubscriptionWebhook?>(new(parts[0], parts[1], false));
         }
 
-        public Task<string> CreateCheckoutAsync(Guid reference, string adminEmail, string plan, string cycle, int trialDays, DateTimeOffset expiresAt, CancellationToken ct) =>
+        public Task<CheckoutSession> CreateCheckoutAsync(Guid reference, string adminEmail, string plan, string cycle, int trialDays, DateTimeOffset expiresAt, CancellationToken ct) =>
             throw new NotSupportedException();
         public Task<string> CreatePortalAsync(string customerId, CancellationToken ct) => Task.FromResult("https://billing.stripe.test/session");
     }

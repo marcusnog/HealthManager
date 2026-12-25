@@ -25,7 +25,7 @@ A primeira contratação ganha `SubscriptionCatalog.TrialDays` (7) dias, nos tr�
 - Sem cartão no fim do teste, a assinatura é cancelada (`missing_payment_method=cancel`), sem fatura.
 - Pausar vendas não interrompe testes em andamento: eles serão cobrados. Mudar a constante para 0 só encerra a oferta.
 - Sem migração: durante o teste, `CurrentPeriodEnd` guarda o fim do teste.
-- Um job de 15 minutos relê na Stripe os testes que já deveriam ter terminado (webhook perdido). Ele não cobre renovações.
+- Um job de 15 minutos relê na Stripe os testes que já deveriam ter terminado (webhook perdido) e as contratações sem confirmação. Ele não cobre renovações.
 - Riscos aceitos: repetir o teste com outro e-mail; enquanto uma sessão de cadastro não paga estiver aberta (até 2 horas), criar um usuário com o mesmo e-mail e iniciar o teste também pela clínica resulta em duas sessões com teste; o 409 indica que um e-mail pode já ter contratado; após falha de cobrança há uso em `past_due` até o fim das tentativas.
 
 ### Regras comerciais (política recomendada, ainda sujeita à validação jurídica e contábil)
@@ -103,7 +103,7 @@ Execução local com dados fictícios, API em modo `Test` e teste gratuito de 7 
 
 As novas tentativas foram verificadas só na Stripe: o relógio de teste usa um cliente próprio, sem vínculo com uma clínica do sistema. O bloqueio por `canceled` foi verificado na clínica vinculada. Configuração da área restrita: até 8 tentativas em 2 semanas e, no fim, cancelar a assinatura; com ela, `unpaid` não ocorre (o bloqueio nesse estado tem teste automatizado).
 
-Uma contratação cujo `checkout.session.completed` se perdeu não é recuperada pelo job: depende das novas entregas automáticas da Stripe ou do reenvio do evento. Nos testes locais, o Stripe CLI não repete entregas; por isso, o reenvio foi manual.
+Na execução acima, o reenvio foi manual porque o Stripe CLI não repete entregas e o sistema ainda não recuperava uma contratação com o aviso perdido. Depois dela, o job de 15 minutos passou a reler na Stripe as contratações sem confirmação criadas entre 10 minutos e 7 dias antes, inclusive as já encerradas pelo prazo de 24 horas, e a confirmar as pagas ou em teste. Essa recuperação tem testes automatizados; falta repetir o cenário na Stripe de teste. Contratações iniciadas antes dessa versão não têm a sessão guardada e continuam dependendo do reenvio.
 
 Encerrar o teste com `trial_end=now` ou pelo painel devolve erro e desfaz a alteração quando o cartão é recusado. Para reproduzir a recusa, use um horário poucos minutos à frente.
 

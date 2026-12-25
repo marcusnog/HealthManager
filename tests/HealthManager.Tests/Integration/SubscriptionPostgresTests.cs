@@ -310,10 +310,10 @@ public sealed class SubscriptionPostgresTests
         public bool CancelAtPeriodEnd { get; set; }
         public DateTimeOffset PeriodEnd { get; } = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.AddYears(1).ToUnixTimeSeconds());
 
-        public Task<string> CreateCheckoutAsync(Guid signupReference, string adminEmail, string plan, string cycle, int trialDays, DateTimeOffset expiresAt, CancellationToken ct)
+        public Task<CheckoutSession> CreateCheckoutAsync(Guid signupReference, string adminEmail, string plan, string cycle, int trialDays, DateTimeOffset expiresAt, CancellationToken ct)
         {
             reference = signupReference;
-            return Task.FromResult("https://checkout.stripe.test/session");
+            return Task.FromResult(new CheckoutSession("cs_test", "https://checkout.stripe.test/session"));
         }
 
         public Task<SubscriptionWebhook?> ParseWebhookAsync(string body, string signature, CancellationToken ct) =>
@@ -328,7 +328,7 @@ public sealed class SubscriptionPostgresTests
         public Task<string> CreatePortalAsync(string customerId, CancellationToken ct) =>
             Task.FromResult("https://billing.stripe.test/session");
 
-        public Task<ClinicCheckoutSession> CreateClinicCheckoutAsync(Guid reference, string? customerId, string? adminEmail, string plan, string cycle, int trialDays, DateTimeOffset expiresAt, CancellationToken ct) =>
+        public Task<CheckoutSession> CreateClinicCheckoutAsync(Guid reference, string? customerId, string? adminEmail, string plan, string cycle, int trialDays, DateTimeOffset expiresAt, CancellationToken ct) =>
             throw new NotSupportedException();
 
         public Task ExpireCheckoutAsync(string checkoutId, CancellationToken ct) => throw new NotSupportedException();

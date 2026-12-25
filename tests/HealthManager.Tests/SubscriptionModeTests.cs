@@ -146,8 +146,8 @@ public sealed class SubscriptionModeTests : IDisposable
     {
         var stripe = new FakeStripe();
         var gateway = LiveGateway(stripe);
-        var url = await gateway.CreateCheckoutAsync(Reference, "admin@example.invalid", "essencial", "monthly", 0, DateTimeOffset.UtcNow.AddHours(2), default);
-        Assert.Equal(FakeStripe.HostedUrl, url);
+        var session = await gateway.CreateCheckoutAsync(Reference, "admin@example.invalid", "essencial", "monthly", 0, DateTimeOffset.UtcNow.AddHours(2), default);
+        Assert.Equal(new CheckoutSession("cs_live_fixture", FakeStripe.HostedUrl), session);
         Assert.Contains("hm_saas_live_v1_essencial_monthly", stripe.Requests[0].Url);
         Assert.Contains("metadata[hm_flow]=healthmanager-saas-live-v1", WebUtility.UrlDecode(stripe.Requests[1].Body));
 
@@ -165,7 +165,7 @@ public sealed class SubscriptionModeTests : IDisposable
     {
         var stripe = new FakeStripe();
         var gateway = LiveGateway(stripe);
-        Task<string> Create() => gateway.CreateCheckoutAsync(Reference, "admin@example.invalid", "essencial", "monthly", 0, DateTimeOffset.UtcNow.AddHours(2), default);
+        Task<CheckoutSession> Create() => gateway.CreateCheckoutAsync(Reference, "admin@example.invalid", "essencial", "monthly", 0, DateTimeOffset.UtcNow.AddHours(2), default);
 
         foreach (var alter in new Action<JsonObject>[]
         {

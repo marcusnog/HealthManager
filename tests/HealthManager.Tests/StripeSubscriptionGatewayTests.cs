@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
+using HealthManager.Application;
 using HealthManager.Infrastructure.Integrations;
 using Xunit;
 
@@ -38,8 +39,8 @@ public sealed class StripeSubscriptionGatewayTests
             : """{"id":"cs_test_fixture","livemode":false,"url":"https://checkout.stripe.com/c/pay/cs_test_fixture"}""");
         var gateway = CreateGateway(handler);
         var expiry = DateTimeOffset.UtcNow.AddHours(2);
-        var url = await gateway.CreateCheckoutAsync(Reference, "admin@example.test", "essencial", "monthly", 0, expiry, default);
-        Assert.Equal("https://checkout.stripe.com/c/pay/cs_test_fixture", url);
+        var session = await gateway.CreateCheckoutAsync(Reference, "admin@example.test", "essencial", "monthly", 0, expiry, default);
+        Assert.Equal(new CheckoutSession("cs_test_fixture", "https://checkout.stripe.com/c/pay/cs_test_fixture"), session);
         Assert.Equal(2, handler.Requests.Count);
         Assert.Contains("hm_saas_test_v1_essencial_monthly", handler.Requests[0].Url);
         var checkout = handler.Requests[1];
@@ -304,8 +305,8 @@ public sealed class StripeSubscriptionGatewayTests
             ? $$$"""{"object":"list","has_more":false,"data":[{{{Price}}}]}"""
             : $$$"""{"id":"cs_test_fixture","livemode":false,"url":"{{{hostedUrl}}}"}""");
         var gateway = CreateGateway(handler);
-        Task<string> Start() => gateway.CreateCheckoutAsync(Reference, "test@example.invalid", "essencial", "monthly", 0, DateTimeOffset.UtcNow.AddHours(2), default);
-        if (allowed) Assert.Equal(hostedUrl, await Start());
+        Task<CheckoutSession> Start() => gateway.CreateCheckoutAsync(Reference, "test@example.invalid", "essencial", "monthly", 0, DateTimeOffset.UtcNow.AddHours(2), default);
+        if (allowed) Assert.Equal(hostedUrl, (await Start()).Url);
         else await Assert.ThrowsAsync<InvalidOperationException>(Start);
     }
 

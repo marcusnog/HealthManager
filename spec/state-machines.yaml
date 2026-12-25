@@ -184,7 +184,7 @@ ClinicSubscriptionCheckout:
   transitions: "open -> completed | closed | closed_unlinked; closed -> completed | closed_unlinked. open -> closed also when the session is not found after expiresAt + 1h or its subscription is canceled or incomplete_expired (abandoned)."
 
 PendingSubscriptionSignup:
-  open_unpaid: "Checkout pending; may close on verified unpaid expiration or 24h reference deadline."
+  open_unpaid: "Checkout pending; may close on verified unpaid expiration or 24h reference deadline. Confirmation and expiration come from the webhook or from subscriptions.signup_recovery."
   paid_invited: "Verified paid subscription or started trial linked; invitation queued while trialing, active or past_due, retries and resends remain pending. Only complete with such a subscription and a valid token. Canceled or incomplete_expired closes the signup permanently; other non-active states remain open for reconciliation."
   consumed: "Clinic and Admin created atomically, invitation invalidated."
   closed: "Expired unpaid signup, terminal subscription cancellation or completed onboarding; cannot be reused. closed -> paid_invited by a late confirmed payment or trial start when never paid nor consumed and the e-mail has no other open signup or user. closed -> closed_unlinked (paidAt and Stripe ids recorded, manual handling) otherwise."
