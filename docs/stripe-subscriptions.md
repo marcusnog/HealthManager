@@ -25,7 +25,7 @@ A primeira contratação ganha `SubscriptionCatalog.TrialDays` (7) dias, nos tr�
 - Sem cartão no fim do teste, a assinatura é cancelada (`missing_payment_method=cancel`), sem fatura.
 - Pausar vendas não interrompe testes em andamento: eles serão cobrados. Mudar a constante para 0 só encerra a oferta.
 - Sem migração: durante o teste, `CurrentPeriodEnd` guarda o fim do teste.
-- Um job de 15 minutos relê na Stripe os testes que já deveriam ter terminado (webhook perdido). Ele não cobre renovações.
+- Um job de 15 minutos relê na Stripe os testes que já deveriam ter terminado (webhook perdido) e as contratações sem confirmação. Ele não cobre renovações.
 - Riscos aceitos: repetir o teste com outro e-mail; enquanto uma sessão de cadastro não paga estiver aberta (até 2 horas), criar um usuário com o mesmo e-mail e iniciar o teste também pela clínica resulta em duas sessões com teste; o 409 indica que um e-mail pode já ter contratado; após falha de cobrança há uso em `past_due` até o fim das tentativas.
 
 ### Regras comerciais (política recomendada, ainda sujeita à validação jurídica e contábil)
@@ -94,8 +94,17 @@ Execução local com dados fictícios, API em modo `Test` e teste gratuito de 7 
 | Recuperação pelo portal | final 4242 | "Pagar agora" quita a fatura; painel volta para "Ativa" pelo webhook |
 | 3DS na contratação, falha e nova tentativa | final 3184 | A falha mantém o cliente no checkout; ao autenticar, o teste começa e o convite é enviado |
 | 3DS na cobrança do fim do teste | final 3184 | `past_due`; o portal oferece "Confirmar", o cliente autentica e o painel volta para "Ativa" |
+| Cancelamento imediato na Stripe | — | Webhook bloqueia o acesso; a tela de suspensão oferece nova contratação |
+| Recontratação com troca de plano | final 4242 | Mesmo cliente Stripe, sem novo teste grátis, cobrança no ato; Profissional "Ativa" pelo webhook |
+| Novas tentativas (Smart Retries, relógio de teste) | `pm_card_chargeCustomerFail` | `past_due` na primeira recusa; após mais 8 tentativas em 2 semanas, `canceled` |
+| Webhook perdido na contratação | final 4242 | Com a API parada, o cadastro fica sem confirmação e sem convite, mesmo após religar; reenviar `checkout.session.completed` pela Stripe confirma e envia o convite |
+| Webhook perdido na contratação, com a recuperação automática | final 4242 | Pago com a API parada; religada após 10 minutos, com o encaminhamento de eventos desligado, a rotina confirma o teste em segundos e envia um único convite; cadastro e login concluídos |
+| Reinício com convite pendente | — | Com PostgreSQL, o convite enviado antes do reinício conclui o cadastro; login e assinatura "em teste" corretos |
+| Webhook de cancelamento perdido | — | O painel segue "em teste" até "Atualizar status", que lê `canceled` na Stripe e suspende o acesso |
 
-Ainda sem homologação manual: recontratação, webhook perdido, reinício com convite pendente, `unpaid` e as novas tentativas automáticas (Smart Retries).
+As novas tentativas foram verificadas só na Stripe: o relógio de teste usa um cliente próprio, sem vínculo com uma clínica do sistema. O bloqueio por `canceled` foi verificado na clínica vinculada. Configuração da área restrita: até 8 tentativas em 2 semanas e, no fim, cancelar a assinatura; com ela, `unpaid` não ocorre (o bloqueio nesse estado tem teste automatizado).
+
+No primeiro teste de webhook perdido na contratação, o reenvio foi manual porque o Stripe CLI não repete entregas e o sistema ainda não recuperava uma contratação com o aviso perdido. Depois dele, o job de 15 minutos passou a reler na Stripe as contratações sem confirmação criadas entre 10 minutos e 7 dias antes, inclusive as já encerradas pelo prazo de 24 horas, e a confirmar as pagas ou em teste. Essa recuperação tem testes automatizados e foi repetida na Stripe de teste, sem reenvio. A releitura de um cadastro já encerrado pelo prazo de 24 horas tem só teste automatizado. Contratações iniciadas antes dessa versão não têm a sessão guardada e continuam dependendo do reenvio.
 
 Encerrar o teste com `trial_end=now` ou pelo painel devolve erro e desfaz a alteração quando o cartão é recusado. Para reproduzir a recusa, use um horário poucos minutos à frente.
 

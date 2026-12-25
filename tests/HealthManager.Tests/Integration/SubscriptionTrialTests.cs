@@ -474,6 +474,136 @@ public sealed class SubscriptionTrialTests
         reads.Should().Be(0);
     }
 
+    // ---- Lost signup webhooks ----
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task JobConfirmsASignupWhoseWebhookWasLostEvenAfterTheDeadlineClosedIt(bool closed)
+    {
+        await using var host = Host();
+        await LoseSignupWebhookAsync(host, TimeSpan.FromHours(closed ? 30 : 1), closed);
+        host.Gateway.ConfirmSignupTrial("trialing");
+
+        await RecoverAsync(host);
+        (await host.Sender.ReceiveAsync()).Trial.Should().NotBeNull();
+        await WaitForSentAsync(host);
+        await host.Factory.WithDbContextAsync(async db =>
+        {
+            var signup = await db.PendingSubscriptionSignups.SingleAsync();
+            signup.PaidAt.Should().NotBeNull();
+            signup.ClosedAt.Should().BeNull();
+            signup.StripeSubscriptionId.Should().Be("sub_signup");
+            signup.StripeStatus.Should().Be("trialing");
+        });
+
+        // The late delivery and another run change nothing and send nothing again.
+        (await WebhookAsync(host, "checkout.session.completed", "cs_test_signup")).StatusCode.Should().Be(HttpStatusCode.OK);
+        await RecoverAsync(host);
+        await AssertNothingQueuedAsync(host);
+        host.Sender.Count.Should().Be(1);
+        host.Logs.Errors.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task JobLeavesAnOpenSessionAloneAndClosesAnExpiredOneOnce()
+    {
+        await using var host = Host();
+        await LoseSignupWebhookAsync(host, TimeSpan.FromHours(1));
+        host.Gateway.ConfirmSignupTrial("trialing");
+        var open = host.Gateway.Sessions["cs_test_signup"] with { TrialStarted = false, State = "open", CustomerId = "", SubscriptionId = "" };
+        host.Gateway.Sessions["cs_test_signup"] = open;
+        await RecoverAsync(host);
+        await host.Factory.WithDbContextAsync(async db =>
+        {
+            var signup = await db.PendingSubscriptionSignups.SingleAsync();
+            signup.ClosedAt.Should().BeNull();
+            signup.StripeCheckoutSessionId.Should().Be("cs_test_signup");
+        });
+
+        host.Gateway.Sessions["cs_test_signup"] = open with { State = "expired" };
+        await RecoverAsync(host);
+        await RecoverAsync(host);
+        host.Gateway.CheckoutReads.Should().HaveCount(2);
+        await host.Factory.WithDbContextAsync(async db =>
+        {
+            var signup = await db.PendingSubscriptionSignups.SingleAsync();
+            signup.ClosedAt.Should().NotBeNull();
+            signup.PaidAt.Should().BeNull();
+            signup.StripeCheckoutSessionId.Should().BeNull();
+        });
+        // The e-mail is free again and keeps its entitlement.
+        (await host.Anonymous.PostAsJsonAsync("/subscriptions/signups", Signup)).StatusCode.Should().Be(HttpStatusCode.OK);
+        host.Sender.Count.Should().Be(0);
+    }
+
+    [Theory]
+    [InlineData("recent")]
+    [InlineData("old")]
+    [InlineData("other-mode")]
+    [InlineData("confirmed")]
+    public async Task JobReadsOnlyUnconfirmedSignupsOfItsWindowAndMode(string reason)
+    {
+        await using var host = Host();
+        await LoseSignupWebhookAsync(host, reason switch { "recent" => TimeSpan.FromMinutes(5), "old" => TimeSpan.FromDays(8), _ => TimeSpan.FromHours(1) });
+        await host.Factory.WithDbContextAsync(async db =>
+        {
+            var signup = await db.PendingSubscriptionSignups.SingleAsync();
+            if (reason == "other-mode") signup.StripeCheckoutSessionId = "cs_live_signup";
+            if (reason == "confirmed") signup.PaidAt = DateTimeOffset.UtcNow;
+            await db.SaveChangesAsync();
+        });
+        await RecoverAsync(host);
+        host.Gateway.CheckoutReads.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task JobReportsAnUnlinkableSignupOnce()
+    {
+        await using var host = Host();
+        await LoseSignupWebhookAsync(host, TimeSpan.FromHours(1));
+        host.Gateway.ConfirmSignupTrial("trialing");
+        host.Gateway.Sessions["cs_test_signup"] = host.Gateway.Sessions["cs_test_signup"] with { Divergent = true, TrialStarted = false };
+        await RecoverAsync(host);
+        await RecoverAsync(host);
+        host.Gateway.CheckoutReads.Should().ContainSingle();
+        host.Logs.Errors.Should().Equal(4701);
+        host.Sender.Count.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task JobRotatesFailingSignupsSoTheyNeverStarveTheOthers()
+    {
+        await using var host = Host();
+        await LoseSignupWebhookAsync(host, TimeSpan.FromHours(1));
+        host.Gateway.ConfirmSignupTrial("trialing");
+        await host.Factory.WithDbContextAsync(async db =>
+        {
+            for (var index = 0; index < 30; index++)
+                db.PendingSubscriptionSignups.Add(new PendingSubscriptionSignup
+                {
+                    AdminEmail = $"failing{index}@example.invalid", Plan = "essencial", Cycle = "monthly",
+                    StripeCheckoutSessionId = $"cs_test_fail{index}", ExpiresAt = DateTimeOffset.UtcNow.AddHours(24)
+                });
+            await db.SaveChangesAsync();
+            foreach (var row in await db.PendingSubscriptionSignups.Where(x => x.AdminEmail != Buyer).ToListAsync())
+                row.CreatedAt = DateTimeOffset.UtcNow.AddHours(-1);
+            await db.SaveChangesAsync();
+            // The recoverable one is the last of the queue.
+            (await db.PendingSubscriptionSignups.SingleAsync(x => x.AdminEmail == Buyer)).ExpiresAt = DateTimeOffset.UtcNow.AddHours(23);
+            await Task.Delay(20);
+            await db.SaveChangesAsync();
+        });
+        host.Gateway.OnCheckoutRead = id => { if (id.StartsWith("cs_test_fail")) throw new HttpRequestException("unavailable"); };
+
+        await RecoverAsync(host);
+        host.Gateway.CheckoutReads.Should().HaveCount(25).And.NotContain("cs_test_signup");
+        await RecoverAsync(host);
+        host.Gateway.CheckoutReads.Should().Contain("cs_test_signup");
+        await host.Factory.WithDbContextAsync(async db =>
+            (await db.PendingSubscriptionSignups.SingleAsync(x => x.AdminEmail == Buyer)).PaidAt.Should().NotBeNull());
+    }
+
     // ---- PostgreSQL: entitlement, job and inventory translate to SQL ----
 
     [PostgreSqlFact]
@@ -500,6 +630,10 @@ public sealed class SubscriptionTrialTests
                     .StatusCode.Should().Be(HttpStatusCode.OK);
                 host.Gateway.OnRead = _ => throw new HttpRequestException("unavailable");
                 await ReconcileAsync(host);
+                await host.Factory.WithDbContextAsync(db => db.PendingSubscriptionSignups.Where(x => x.PaidAt == null)
+                    .ExecuteUpdateAsync(x => x.SetProperty(row => row.CreatedAt, DateTimeOffset.UtcNow.AddHours(-1))));
+                await RecoverAsync(host);
+                host.Gateway.CheckoutReads.Should().Equal(mode == SubscriptionMode.Live ? "cs_live_signup" : "cs_test_signup");
                 using var platform = await host.Factory.CreateAuthenticatedClientAsync("platform@healthmanager.local", Password);
                 var inventory = await platform.GetFromJsonAsync<JsonElement>("/platform/subscriptions");
                 inventory.GetProperty("items").EnumerateArray()
@@ -580,6 +714,30 @@ public sealed class SubscriptionTrialTests
     {
         await using var scope = host.Factory.Services.CreateAsyncScope();
         await scope.ServiceProvider.GetRequiredService<SubscriptionService>().ReconcileEndedTrialsAsync(default);
+    }
+
+    private static async Task RecoverAsync(TrialHost host)
+    {
+        await using var scope = host.Factory.Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<SubscriptionService>().RecoverSignupsAsync(default);
+    }
+
+    // The buyer opened the checkout some time ago and no webhook has arrived since.
+    private static async Task LoseSignupWebhookAsync(TrialHost host, TimeSpan age, bool closed = false)
+    {
+        (await host.Anonymous.PostAsJsonAsync("/subscriptions/signups", Signup)).StatusCode.Should().Be(HttpStatusCode.OK);
+        await host.Factory.WithDbContextAsync(async db =>
+        {
+            var signup = await db.PendingSubscriptionSignups.SingleAsync();
+            signup.StripeCheckoutSessionId.Should().Be("cs_test_signup");
+            signup.CreatedAt = DateTimeOffset.UtcNow - age;
+            signup.ExpiresAt = signup.CreatedAt.AddHours(24);
+            await db.SaveChangesAsync();
+        });
+        if (!closed) return;
+        await using var scope = host.Factory.Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<SubscriptionService>().CleanupExpiredAsync(default);
+        await host.Factory.WithDbContextAsync(async db => (await db.PendingSubscriptionSignups.SingleAsync()).ClosedAt.Should().NotBeNull());
     }
 
     private static async Task StartSignupTrialAsync(TrialHost host, string status = "trialing")
@@ -680,13 +838,15 @@ public sealed class SubscriptionTrialTests
         public ConcurrentDictionary<string, SubscriptionCheckout> Sessions { get; } = new();
         public ConcurrentDictionary<string, SubscriptionState> Subscriptions { get; } = new();
         public Action<string>? OnRead { get; set; }
+        public ConcurrentQueue<string> CheckoutReads { get; } = new();
+        public Action<string>? OnCheckoutRead { get; set; }
         private (Guid Reference, string Email, string Plan, string Cycle, int TrialDays) signup;
 
-        public Task<string> CreateCheckoutAsync(Guid reference, string adminEmail, string plan, string cycle, int trialDays, DateTimeOffset expiresAt, CancellationToken ct)
+        public Task<CheckoutSession> CreateCheckoutAsync(Guid reference, string adminEmail, string plan, string cycle, int trialDays, DateTimeOffset expiresAt, CancellationToken ct)
         {
             SignupTrials.Enqueue(trialDays);
             signup = (reference, adminEmail, plan, cycle, trialDays);
-            return Task.FromResult("https://checkout.stripe.test/signup");
+            return Task.FromResult(new CheckoutSession(IsLive ? "cs_live_signup" : "cs_test_signup", "https://checkout.stripe.test/signup"));
         }
 
         public void ConfirmSignupTrial(string status)
@@ -696,13 +856,13 @@ public sealed class SubscriptionTrialTests
             Subscriptions["sub_signup"] = SubscriptionTrialTests.State("sub_signup", status, trial: true);
         }
 
-        public Task<ClinicCheckoutSession> CreateClinicCheckoutAsync(Guid reference, string? customerId, string? adminEmail, string plan, string cycle, int trialDays, DateTimeOffset expiresAt, CancellationToken ct)
+        public Task<CheckoutSession> CreateClinicCheckoutAsync(Guid reference, string? customerId, string? adminEmail, string plan, string cycle, int trialDays, DateTimeOffset expiresAt, CancellationToken ct)
         {
             ClinicTrials.Enqueue(trialDays);
             var id = "cs_test_" + ClinicTrials.Count;
             var url = "https://checkout.stripe.test/" + id;
             Sessions[id] = new(reference, adminEmail ?? "", false, IsLive, "", "", plan, cycle, SubscriptionCheckout.ClinicFlow, "open", url, TrialDays: trialDays);
-            return Task.FromResult(new ClinicCheckoutSession(id, url));
+            return Task.FromResult(new CheckoutSession(id, url));
         }
 
         public void ConfirmClinicTrial(string session, string status)
@@ -725,7 +885,12 @@ public sealed class SubscriptionTrialTests
             return Task.FromResult<SubscriptionWebhook?>(new(parts[0], parts[1], IsLive));
         }
 
-        public Task<SubscriptionCheckout?> GetCheckoutAsync(string checkoutId, CancellationToken ct) => Task.FromResult(Sessions.GetValueOrDefault(checkoutId));
+        public Task<SubscriptionCheckout?> GetCheckoutAsync(string checkoutId, CancellationToken ct)
+        {
+            CheckoutReads.Enqueue(checkoutId);
+            OnCheckoutRead?.Invoke(checkoutId);
+            return Task.FromResult(Sessions.GetValueOrDefault(checkoutId));
+        }
 
         public Task<SubscriptionState?> GetSubscriptionAsync(string subscriptionId, CancellationToken ct)
         {

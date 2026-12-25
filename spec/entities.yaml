@@ -474,7 +474,7 @@
   expiresAt: DateTimeOffset (unpaid reference deadline, UTC)
   closedAt: DateTimeOffset? (unpaid expiration, terminal subscription status or completed onboarding)
   paidAt: DateTimeOffset? (contract confirmation: payment received or card trial started)
-  stripeCheckoutSessionId: string? (unique)
+  stripeCheckoutSessionId: string? (unique; stored when the checkout starts, cleared by signup_recovery when verified expired; never means paid)
   stripeCustomerId: string? (unique)
   stripeSubscriptionId: string? (unique)
   stripeStatus: string?

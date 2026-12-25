@@ -32,6 +32,16 @@ public sealed class SubscriptionSignupCleanup(IServiceScopeFactory scopes, ILogg
         using var timer = new PeriodicTimer(TimeSpan.FromMinutes(15));
         do
         {
+            // Before the cleanup, so a paid signup past its deadline is confirmed instead of closed.
+            try
+            {
+                await using var scope = scopes.CreateAsyncScope();
+                await scope.ServiceProvider.GetRequiredService<SubscriptionService>().RecoverSignupsAsync(stoppingToken);
+            }
+            catch (Exception) when (!stoppingToken.IsCancellationRequested)
+            {
+                logger.LogWarning("Could not recover unconfirmed signups; it will be retried.");
+            }
             try
             {
                 await using var scope = scopes.CreateAsyncScope();

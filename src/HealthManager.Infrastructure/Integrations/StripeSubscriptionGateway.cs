@@ -147,9 +147,9 @@ public sealed class StripeSubscriptionGateway(HttpClient client, StripeSubscript
     private IEnumerable<PriceDefinition> Prices =>
         SubscriptionCatalog.Prices.Select(price => new PriceDefinition(Current, price.Plan, price.Cycle, price.AmountCents));
 
-    public async Task<string> CreateCheckoutAsync(Guid reference, string adminEmail, string plan, string cycle, int trialDays, DateTimeOffset expiresAt, CancellationToken ct) =>
-        (await CreateSessionAsync(reference, Current.Catalog, "customer_email", adminEmail, plan, cycle, trialDays, expiresAt,
-            "/institucional?assinatura=sucesso", "/institucional?assinatura=cancelada#planos", $"hm-saas-signup-{reference:D}", ct)).Url;
+    public Task<CheckoutSession> CreateCheckoutAsync(Guid reference, string adminEmail, string plan, string cycle, int trialDays, DateTimeOffset expiresAt, CancellationToken ct) =>
+        CreateSessionAsync(reference, Current.Catalog, "customer_email", adminEmail, plan, cycle, trialDays, expiresAt,
+            "/institucional?assinatura=sucesso", "/institucional?assinatura=cancelada#planos", $"hm-saas-signup-{reference:D}", ct);
 
     public async Task<CheckoutResolution> ResolveStuckCheckoutAsync(string checkoutId, CancellationToken ct)
     {
@@ -168,7 +168,7 @@ public sealed class StripeSubscriptionGateway(HttpClient client, StripeSubscript
             ? CheckoutResolution.Terminated : CheckoutResolution.Unresolved;
     }
 
-    public Task<ClinicCheckoutSession> CreateClinicCheckoutAsync(Guid reference, string? customerId, string? adminEmail, string plan, string cycle, int trialDays, DateTimeOffset expiresAt, CancellationToken ct)
+    public Task<CheckoutSession> CreateClinicCheckoutAsync(Guid reference, string? customerId, string? adminEmail, string plan, string cycle, int trialDays, DateTimeOffset expiresAt, CancellationToken ct)
     {
         EnsureEnabled();
         if (customerId is not null && !ValidId(customerId, "cus_")) throw new InvalidOperationException("Cliente Stripe inválido.");
@@ -185,7 +185,7 @@ public sealed class StripeSubscriptionGateway(HttpClient client, StripeSubscript
             throw new InvalidOperationException("Sessão Stripe inválida.");
     }
 
-    private async Task<ClinicCheckoutSession> CreateSessionAsync(Guid reference, string flow, string customerField, string customerValue,
+    private async Task<CheckoutSession> CreateSessionAsync(Guid reference, string flow, string customerField, string customerValue,
         string plan, string cycle, int trialDays, DateTimeOffset expiresAt, string successPath, string cancelPath, string idempotencyKey, CancellationToken ct)
     {
         EnsureEnabled();
