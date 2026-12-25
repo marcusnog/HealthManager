@@ -22,9 +22,16 @@ public sealed class ApiTestFactory(string? whatsAppSecret = "test-meta-app-secre
 
     public Action<IServiceCollection>? ConfigureTestServices { get; init; }
 
+    public string EnvironmentName { get; init; } = "Testing";
+
+    /// <summary>Visible while Program reads configuration, before the host is built.</summary>
+    public IReadOnlyDictionary<string, string?>? Settings { get; init; }
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
-        builder.UseEnvironment("Testing");
+        builder.UseEnvironment(EnvironmentName);
+        foreach (var setting in Settings ?? new Dictionary<string, string?>())
+            builder.UseSetting(setting.Key, setting.Value);
         builder.ConfigureLogging(logging => logging.ClearProviders());
 
         builder.ConfigureAppConfiguration((_, config) =>

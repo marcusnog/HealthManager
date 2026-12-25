@@ -39,7 +39,7 @@ public sealed class SubscriptionInvitationSenderTests
                 AllowLocalPickup = true,
                 PickupDirectory = directory
             });
-            await sender.SendAsync(Recipient, "clinica", "annual", Token, Expiration, default);
+            await sender.SendAsync(Recipient, "clinica", "annual", Token, Expiration, null, default);
 
             var path = Assert.Single(Directory.GetFiles(directory, "*.eml"));
             var mail = (await File.ReadAllTextAsync(path)).Replace("\r\n", "\n");
@@ -71,6 +71,28 @@ public sealed class SubscriptionInvitationSenderTests
     }
 
     [Theory]
+    [InlineData(false, "Seu teste gratuito vai até 28/12/2026 às 12:30 (horário de Brasília). Nessa data, R$ 1.910,40 será cobrado no cartão cadastrado")]
+    [InlineData(true, "Seu teste vai até 28/12/2026 e nada será cobrado.")]
+    public async Task TrialInvitationStatesWhatWillBeCharged(bool cancels, string expected)
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "hm-subscription-mail-test-" + Guid.NewGuid());
+        try
+        {
+            var sender = new SubscriptionInvitationSender(new() { FrontendOrigin = "http://127.0.0.1:3019", AllowLocalPickup = true, PickupDirectory = directory });
+            await sender.SendAsync(Recipient, "profissional", "annual", Token, Expiration, new(Expiration.AddDays(7), 191040, cancels), default);
+            var mail = (await File.ReadAllTextAsync(Assert.Single(Directory.GetFiles(directory, "*.eml")))).Replace("\r\n", "\n");
+            foreach (var part in new[] { DecodePart(mail, "plain"), System.Net.WebUtility.HtmlDecode(DecodePart(mail, "html")) })
+            {
+                Assert.Contains(expected, part);
+                Assert.Contains("Seu teste gratuito começou!", part);
+                Assert.DoesNotContain("Sua assinatura foi confirmada", part);
+                Assert.Equal(!cancels, part.Contains("cobrado no cartão cadastrado"));
+            }
+        }
+        finally { if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true); }
+    }
+
+    [Theory]
     [InlineData(null, null, null, null, null, false)]
     [InlineData("smtp.example.invalid", null, null, null, null, true)]
     [InlineData(null, null, "sender@example.invalid", null, null, true)]
@@ -91,7 +113,7 @@ public sealed class SubscriptionInvitationSenderTests
             AllowLocalPickup = allowPickup,
             PickupDirectory = directory
         });
-        var error = await Assert.ThrowsAsync<HttpRequestException>(() => sender.SendAsync(Recipient, "essencial", "monthly", Token, Expiration, default));
+        var error = await Assert.ThrowsAsync<HttpRequestException>(() => sender.SendAsync(Recipient, "essencial", "monthly", Token, Expiration, null, default));
         Assert.DoesNotContain(Recipient, error.Message);
         Assert.DoesNotContain(Token, error.Message);
         Assert.False(Directory.Exists(directory));
@@ -105,7 +127,7 @@ public sealed class SubscriptionInvitationSenderTests
     public async Task RejectsUntrustedInvitationOrigin(string origin)
     {
         var sender = new SubscriptionInvitationSender(new() { FrontendOrigin = origin, AllowLocalPickup = true });
-        await Assert.ThrowsAsync<InvalidOperationException>(() => sender.SendAsync(Recipient, "essencial", "monthly", Token, Expiration, default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => sender.SendAsync(Recipient, "essencial", "monthly", Token, Expiration, null, default));
     }
 
     internal static string DecodePart(string message, string subtype)

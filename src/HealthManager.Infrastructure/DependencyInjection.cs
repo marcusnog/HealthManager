@@ -41,6 +41,9 @@ public static class DependencyInjection
         var invitationProtection = services.AddDataProtection().SetApplicationName("HealthManager");
         if (environment.IsEnvironment("Testing"))
             invitationProtection.UseEphemeralDataProtectionProvider();
+        // Live invitation tokens must survive restarts. Outside live nothing changes.
+        if (StripeSubscriptionOptions.FromConfiguration(configuration, environment).Mode == SubscriptionMode.Live)
+            invitationProtection.PersistKeysToFileSystem(new DirectoryInfo(configuration["SUBSCRIPTION_KEY_DIRECTORY"]!));
         if (environment.IsStaging())
         {
             var keyPath = configuration["SUBSCRIPTION_KEY_DIRECTORY"];

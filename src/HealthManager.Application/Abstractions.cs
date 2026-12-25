@@ -43,6 +43,7 @@ public interface IApplicationDbContext
     DbSet<ReportSourceRecord> ReportSourceRecords { get; }
     DbSet<PendingSubscriptionSignup> PendingSubscriptionSignups { get; }
     DbSet<ClinicSubscription> ClinicSubscriptions { get; }
+    DbSet<ClinicSubscriptionCheckout> ClinicSubscriptionCheckouts { get; }
     DbSet<TrialReminderDelivery> TrialReminderDeliveries { get; }
     DbSet<TrialReminderWorkerAvailability> TrialReminderWorkerAvailabilities { get; }
     DbSet<Clinic> Clinics { get; }

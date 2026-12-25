@@ -71,7 +71,7 @@ platform_subscription_auth:
 
 subscription_auth:
   staging: "Private Staging has no default seed accounts. A paid invitation can create only the configured SMTP sender as the first administrator. The server validates the recipient before issuing a test checkout and again before sending and consuming an invitation."
-  public: "Availability, signup, invitation completion and resend are anonymous; signup/complete/resend rate-limited by remote IP. Resend always returns 202 and enforces per-email cooldown. Webhook requires verified Stripe raw-body signature and test mode."
+  public: "Availability, signup, invitation completion and resend are anonymous; signup/complete/resend rate-limited by remote IP. Resend always returns 202 and enforces per-email cooldown. Webhook requires verified Stripe raw-body signature and matching mode."
   invited_admin: "A paid signup does not create a login yet. Email supplies a purpose-bound 24h authenticated Data Protection token with signup id and invitation version; completion validates it and rechecks Stripe, consumes it atomically with creation of clinic and Admin. Admin email is the checkout email."
-  tenant: "Current subscription and billing portal require ClinicAdmin and resolve the clinic from validated JWT clinic_id."
-  restriction: "Clinic staff retain auth and subscription access when canceled or unpaid; other protected CRM endpoints return subscription_required (403)."
+  tenant: "Current subscription, clinic checkout and billing portal require ClinicAdmin and resolve the clinic from validated JWT clinic_id. While a subscription mode is available (test sandbox, or live in Production), an Admin of an expired local trial may still use current, sync and checkout."
+  restriction: "Clinic staff retain auth and subscription access when canceled, unpaid, incomplete_expired or paused; other protected CRM endpoints return subscription_required (403). GET /auth/clinic-access returns blocked true with trialEndsAt null for this restriction (enabled mode only)."
