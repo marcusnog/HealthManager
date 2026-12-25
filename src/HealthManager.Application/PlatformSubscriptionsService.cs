@@ -27,7 +27,8 @@ public sealed record PlatformSubscriptionItem(
     DateTimeOffset? SignupCreatedAt = null,
     DateTimeOffset? InvitationSentAt = null,
     DateTimeOffset? InvitationExpiresAt = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LocalTrialManagement? TrialManagement = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LocalTrialManagement? TrialManagement = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? StripeTrial = null);
 
 public sealed record PlatformSubscriptionsSummary(int ActiveCount, int PendingRegistrationCount, int PaymentIssueCount);
 
@@ -64,7 +65,8 @@ public sealed partial class PlatformSubscriptionsService(IApplicationDbContext d
                 CancelAtPeriodEnd = false,
                 x.InvitationExpiresAt,
                 x.InvitationSentAt,
-                SignupCreatedAt = (DateTimeOffset?)x.CreatedAt
+                SignupCreatedAt = (DateTimeOffset?)x.CreatedAt,
+                StripeTrial = x.StripeStatus == "trialing"
             });
         var registered = from subscription in db.ClinicSubscriptions.AsNoTracking()
                          join clinic in db.Clinics.AsNoTracking() on subscription.ClinicId equals (Guid?)clinic.Id
@@ -82,7 +84,9 @@ public sealed partial class PlatformSubscriptionsService(IApplicationDbContext d
                              subscription.CancelAtPeriodEnd,
                              InvitationExpiresAt = (DateTimeOffset?)null,
                              InvitationSentAt = (DateTimeOffset?)null,
-                             SignupCreatedAt = (DateTimeOffset?)null
+                             SignupCreatedAt = (DateTimeOffset?)null,
+                             // A local test is trialing too, but its identifiers never start with sub_.
+                             StripeTrial = subscription.Status == "trialing" && subscription.StripeSubscriptionId.StartsWith("sub_")
                          };
 
         var query = stage switch
@@ -134,7 +138,8 @@ public sealed partial class PlatformSubscriptionsService(IApplicationDbContext d
             x.CurrentPeriodEnd, x.CancelAtPeriodEnd,
             x.Stage == "pending" ? InvitationStatus(x.InvitationExpiresAt, x.InvitationSentAt, now) : null,
             x.SignupCreatedAt, x.InvitationSentAt, x.InvitationExpiresAt,
-            x.Stage == "registered" ? ForRow(x.Id, x.Status, x.CurrentPeriodEnd) : null)).ToList();
+            x.Stage == "registered" ? ForRow(x.Id, x.Status, x.CurrentPeriodEnd) : null,
+            x.StripeTrial ? true : null)).ToList();
         return new(items, totalCount, page, pageSize, summary);
     }
 

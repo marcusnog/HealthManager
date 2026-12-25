@@ -24,6 +24,20 @@ public sealed class PendingSubscriptionSignup : Entity
     public Guid Revision { get; set; } = Guid.NewGuid();
 }
 
+public sealed class ClinicSubscriptionCheckout : TenantEntity
+{
+    public Guid RequestedByUserId { get; set; }
+    public string Plan { get; set; } = string.Empty;
+    public string Cycle { get; set; } = string.Empty;
+    public string ReplacesSubscriptionId { get; set; } = string.Empty;
+    public DateTimeOffset ExpiresAt { get; set; }
+    public string? StripeCheckoutSessionId { get; set; }
+    public string? StripeSubscriptionId { get; set; }
+    public DateTimeOffset? CompletedAt { get; set; }
+    public DateTimeOffset? ClosedAt { get; set; }
+    public Guid Revision { get; set; } = Guid.NewGuid();
+}
+
 public sealed class ClinicSubscription : TenantEntity
 {
     public string StripeCustomerId { get; set; } = string.Empty;
@@ -33,5 +47,7 @@ public sealed class ClinicSubscription : TenantEntity
     public string Cycle { get; set; } = string.Empty;
     public DateTimeOffset? CurrentPeriodEnd { get; set; }
     public bool CancelAtPeriodEnd { get; set; }
+    /// <summary>True for a live Stripe link; false or null for test, legacy and local trial rows.</summary>
+    public bool? StripeLivemode { get; set; }
     public Guid Revision { get; set; } = Guid.NewGuid();
 }

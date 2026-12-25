@@ -294,7 +294,7 @@ public sealed class SubscriptionPostgresTests
     {
         private readonly TaskCompletionSource<Invitation> message = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public Task SendAsync(string recipient, string plan, string cycle, string token, DateTimeOffset expiresAt, CancellationToken ct)
+        public Task SendAsync(string recipient, string plan, string cycle, string token, DateTimeOffset expiresAt, InvitationTrial? trial, CancellationToken ct)
         {
             message.TrySetResult(new Invitation(recipient, plan, cycle, token, expiresAt));
             return Task.CompletedTask;
@@ -310,7 +310,7 @@ public sealed class SubscriptionPostgresTests
         public bool CancelAtPeriodEnd { get; set; }
         public DateTimeOffset PeriodEnd { get; } = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.AddYears(1).ToUnixTimeSeconds());
 
-        public Task<string> CreateCheckoutAsync(Guid signupReference, string adminEmail, string plan, string cycle, DateTimeOffset expiresAt, CancellationToken ct)
+        public Task<string> CreateCheckoutAsync(Guid signupReference, string adminEmail, string plan, string cycle, int trialDays, DateTimeOffset expiresAt, CancellationToken ct)
         {
             reference = signupReference;
             return Task.FromResult("https://checkout.stripe.test/session");
@@ -327,5 +327,10 @@ public sealed class SubscriptionPostgresTests
 
         public Task<string> CreatePortalAsync(string customerId, CancellationToken ct) =>
             Task.FromResult("https://billing.stripe.test/session");
+
+        public Task<ClinicCheckoutSession> CreateClinicCheckoutAsync(Guid reference, string? customerId, string? adminEmail, string plan, string cycle, int trialDays, DateTimeOffset expiresAt, CancellationToken ct) =>
+            throw new NotSupportedException();
+
+        public Task ExpireCheckoutAsync(string checkoutId, CancellationToken ct) => throw new NotSupportedException();
     }
 }

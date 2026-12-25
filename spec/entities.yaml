@@ -473,7 +473,7 @@
   cycle: monthly|annual
   expiresAt: DateTimeOffset (unpaid reference deadline, UTC)
   closedAt: DateTimeOffset? (unpaid expiration, terminal subscription status or completed onboarding)
-  paidAt: DateTimeOffset?
+  paidAt: DateTimeOffset? (contract confirmation: payment received or card trial started)
   stripeCheckoutSessionId: string? (unique)
   stripeCustomerId: string? (unique)
   stripeSubscriptionId: string? (unique)
@@ -487,6 +487,22 @@
   invitationLastRequestedAt: DateTimeOffset?
   consumedAt: DateTimeOffset?
   revision: Guid (concurrency token)
+
+- ClinicSubscriptionCheckout:
+  id: Guid (opaque checkout reference)
+  clinicId: Guid (required FK Clinic, restrict)
+  requestedByUserId: Guid
+  plan: essencial|profissional|clinica
+  cycle: monthly|annual
+  replacesSubscriptionId: string (ClinicSubscription.stripeSubscriptionId when started)
+  expiresAt: DateTimeOffset (start + 2h)
+  stripeCheckoutSessionId: string? (unique)
+  stripeSubscriptionId: string? (unique, paid subscription)
+  completedAt: DateTimeOffset? (activated)
+  closedAt: DateTimeOffset?
+  revision: Guid (concurrency token)
+  unique: [clinicId where closedAt is null]
+  # Tenant-scoped and soft-deletable. Stores no e-mail, URL or customer id.
 
 - TrialReminderDelivery:
   id: Guid
@@ -519,6 +535,7 @@
   status: string (Stripe status)
   plan: essencial|profissional|clinica
   cycle: monthly|annual
-  currentPeriodEnd: DateTimeOffset?
+  currentPeriodEnd: DateTimeOffset? (end of the trial while trialing on a Stripe link)
   cancelAtPeriodEnd: bool
+  stripeLivemode: bool? (true live; false or null test, legacy or local trial)
   revision: Guid (concurrency token)

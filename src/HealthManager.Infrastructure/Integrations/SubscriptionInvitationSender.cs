@@ -31,12 +31,19 @@ public sealed class SubscriptionInvitationOptions
     public bool AllowLocalPickup { get; init; }
     public bool SenderOnly { get; init; }
 
-    public bool StagingReady => SenderOnly && !AllowLocalPickup &&
-        MailAddress.TryCreate(SmtpFrom, out var address) && address.Address == SmtpFrom &&
-        !string.IsNullOrWhiteSpace(SmtpHost) && !string.IsNullOrWhiteSpace(SmtpUsername) &&
-        !string.IsNullOrWhiteSpace(SmtpPassword) &&
-        int.TryParse(SmtpPort ?? "587", NumberStyles.None, CultureInfo.InvariantCulture, out var port) &&
-        port is > 0 and <= 65535 and not 465;
+    public bool StagingReady => SenderOnly && SmtpReady;
+    /// <summary>Complete external SMTP with STARTTLS and no local mailbox.</summary>
+    public bool SmtpReady => !AllowLocalPickup && !InvalidSmtpVariables().Any();
+
+    public IEnumerable<string> InvalidSmtpVariables()
+    {
+        if (!MailAddress.TryCreate(SmtpFrom, out var address) || address.Address != SmtpFrom) yield return "SUBSCRIPTION_SMTP_FROM";
+        if (string.IsNullOrWhiteSpace(SmtpHost)) yield return "SUBSCRIPTION_SMTP_HOST";
+        if (string.IsNullOrWhiteSpace(SmtpUsername)) yield return "SUBSCRIPTION_SMTP_USERNAME";
+        if (string.IsNullOrWhiteSpace(SmtpPassword)) yield return "SUBSCRIPTION_SMTP_PASSWORD";
+        if (!int.TryParse(SmtpPort ?? "587", NumberStyles.None, CultureInfo.InvariantCulture, out var port) || port is <= 0 or > 65535 or 465)
+            yield return "SUBSCRIPTION_SMTP_PORT";
+    }
     public string PickupDirectory { get; init; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HealthManager", "stripe-mailbox");
 
     public bool SmtpRequested => SmtpHost is not null || SmtpPort is not null || SmtpFrom is not null || SmtpUsername is not null || SmtpPassword is not null;
@@ -62,7 +69,7 @@ public sealed class SubscriptionInvitationSender(SubscriptionInvitationOptions o
     public bool AllowsRecipient(string email) => !options.SenderOnly ||
         options.StagingReady && string.Equals(email, options.SmtpFrom, StringComparison.OrdinalIgnoreCase);
 
-    public async Task SendAsync(string recipient, string plan, string cycle, string token, DateTimeOffset expiresAt, CancellationToken ct)
+    public async Task SendAsync(string recipient, string plan, string cycle, string token, DateTimeOffset expiresAt, InvitationTrial? trial, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         if (!AllowsRecipient(recipient)) throw new InvalidOperationException("Destinatário de homologação não autorizado.");
@@ -82,7 +89,13 @@ public sealed class SubscriptionInvitationSender(SubscriptionInvitationOptions o
             "annual" => "Anual",
             _ => throw new InvalidOperationException("Periodicidade de assinatura inválida.")
         };
-        var expiration = expiresAt.ToOffset(TimeSpan.FromHours(-3)).ToString("dd/MM/yyyy 'às' HH:mm", CultureInfo.InvariantCulture) + " (horário de Brasília)";
+        var expiration = BrasiliaTime(expiresAt);
+        var subject = trial is null ? "Sua assinatura HealthManager foi confirmada" : "Seu teste do HealthManager começou: conclua o cadastro";
+        var heading = trial is null ? "Sua assinatura foi confirmada!" : "Seu teste gratuito começou!";
+        var terms = trial is null ? null : trial.Cancels
+            ? $"Seu teste vai até {trial.EndsAt.ToOffset(TimeSpan.FromHours(-3)).ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)} e nada será cobrado."
+            : $"Seu teste gratuito vai até {BrasiliaTime(trial.EndsAt)}. Nessa data, {SubscriptionCatalog.Money(trial.AmountCents)} será cobrado no cartão cadastrado, " +
+              "mesmo que o cadastro da clínica não esteja concluído. Para cancelar, conclua o cadastro e abra Minha assinatura, ou use o link do e-mail enviado pela Stripe.";
 
         try
         {
@@ -90,16 +103,16 @@ public sealed class SubscriptionInvitationSender(SubscriptionInvitationOptions o
             using var message = new MailMessage
             {
                 From = sender,
-                Subject = "Sua assinatura HealthManager foi confirmada",
+                Subject = subject,
                 SubjectEncoding = Encoding.UTF8,
                 BodyEncoding = Encoding.UTF8,
                 HeadersEncoding = Encoding.UTF8
             };
             message.To.Add(new MailAddress(recipient));
-            var plain = AlternateView.CreateAlternateViewFromString(PlainText(planName, periodicity, expiration, link, registrationLink), Encoding.UTF8, MediaTypeNames.Text.Plain);
+            var plain = AlternateView.CreateAlternateViewFromString(PlainText(heading, terms, planName, periodicity, expiration, link, registrationLink), Encoding.UTF8, MediaTypeNames.Text.Plain);
             plain.TransferEncoding = TransferEncoding.Base64;
             message.AlternateViews.Add(plain);
-            var html = AlternateView.CreateAlternateViewFromString(Html(planName, periodicity, expiration, link, registrationLink), Encoding.UTF8, MediaTypeNames.Text.Html);
+            var html = AlternateView.CreateAlternateViewFromString(Html(heading, terms, planName, periodicity, expiration, link, registrationLink), Encoding.UTF8, MediaTypeNames.Text.Html);
             html.TransferEncoding = TransferEncoding.Base64;
             message.AlternateViews.Add(html);
 
@@ -114,6 +127,9 @@ public sealed class SubscriptionInvitationSender(SubscriptionInvitationOptions o
             throw new HttpRequestException("Não foi possível entregar o convite de cadastro da assinatura.");
         }
     }
+
+    private static string BrasiliaTime(DateTimeOffset value) =>
+        value.ToOffset(TimeSpan.FromHours(-3)).ToString("dd/MM/yyyy 'às' HH:mm", CultureInfo.InvariantCulture) + " (horário de Brasília)";
 
     private string CreateRegistrationLink()
     {
@@ -166,11 +182,11 @@ public sealed class SubscriptionInvitationSender(SubscriptionInvitationOptions o
         };
     }
 
-    private static string PlainText(string plan, string cycle, string expiration, string link, string registrationLink) => $"""
+    private static string PlainText(string heading, string? terms, string plan, string cycle, string expiration, string link, string registrationLink) => $"""
         HealthManager
 
-        Sua assinatura foi confirmada!
-
+        {heading}
+        {(terms is null ? "" : "\n" + terms + "\n")}
         Conclua o cadastro da sua clínica para começar a usar o HealthManager.
 
         Plano {plan} · {cycle}
@@ -183,8 +199,9 @@ public sealed class SubscriptionInvitationSender(SubscriptionInvitationOptions o
         {registrationLink}
         """;
 
-    private static string Html(string plan, string cycle, string expiration, string link, string registrationLink)
+    private static string Html(string heading, string? terms, string plan, string cycle, string expiration, string link, string registrationLink)
     {
+        var trialTerms = terms is null ? "" : $"""<p style="margin:0 0 16px;color:#404054;font-size:16px"><strong>{WebUtility.HtmlEncode(terms)}</strong></p>""";
         var encodedLink = WebUtility.HtmlEncode(link);
         var encodedRegistrationLink = WebUtility.HtmlEncode(registrationLink);
         return $"""
@@ -195,7 +212,8 @@ public sealed class SubscriptionInvitationSender(SubscriptionInvitationOptions o
                 <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #e3e1f3;border-radius:16px">
                   <tr><td style="padding:28px 32px;border-bottom:1px solid #e3e1f3;color:#5145de;font-size:22px;font-weight:bold">HealthManager</td></tr>
                   <tr><td style="padding:30px 32px 34px">
-                    <h1 style="margin:0 0 16px;color:#24233d;font-size:27px;line-height:1.25">Sua assinatura foi confirmada!</h1>
+                    <h1 style="margin:0 0 16px;color:#24233d;font-size:27px;line-height:1.25">{heading}</h1>
+                    {trialTerms}
                     <p style="margin:0 0 24px;color:#404054;font-size:16px">Conclua o cadastro da sua clínica para começar a usar o HealthManager.</p>
                     <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="background:#f1efff;border-radius:10px">
                       <tr><td style="padding:16px 20px;color:#39315f;font-size:15px"><strong>Plano {plan} · {cycle}</strong><br>Convite válido até {expiration}</td></tr>

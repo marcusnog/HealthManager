@@ -59,16 +59,29 @@
             }
           },
           "400": {
-            "description": "Invalid signup"
+            "description": "Invalid signup, expectedAmountCents diverging or absent in live, or expectedTrialDays absent in live"
           },
           "404": {
-            "description": "Disabled signup"
+            "description": "Billing off or sales paused"
           },
           "409": {
-            "description": "Conflict"
+            "description": "Trial conditions changed (code trial_changed)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubscriptionTrialChangedProblem"
+                }
+              }
+            }
           },
           "429": {
             "description": "Too Many Requests"
+          },
+          "502": {
+            "description": "Invalid provider response or provider failure"
+          },
+          "504": {
+            "description": "Provider timeout"
           }
         },
         "security": []
@@ -98,7 +111,7 @@
             "description": "Invalid request"
           },
           "404": {
-            "description": "Disabled sandbox"
+            "description": "Billing off"
           },
           "409": {
             "description": "Conflict"
@@ -134,7 +147,7 @@
             "description": "Invalid request"
           },
           "404": {
-            "description": "Disabled sandbox"
+            "description": "Billing off"
           },
           "429": {
             "description": "Too Many Requests"
@@ -198,7 +211,7 @@
             "description": "Forbidden"
           },
           "404": {
-            "description": "Disabled sandbox"
+            "description": "Billing off"
           },
           "409": {
             "description": "Concurrent subscription update"
@@ -242,6 +255,85 @@
           },
           "403": {
             "description": "Forbidden"
+          },
+          "404": {
+            "description": "Billing off or subscription not found"
+          },
+          "429": {
+            "description": "Too Many Requests"
+          },
+          "502": {
+            "description": "Invalid provider response or provider failure"
+          },
+          "504": {
+            "description": "Provider timeout"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/subscriptions/checkout": {
+      "post": {
+        "operationId": "SubscriptionCheckout",
+        "tags": [
+          "Subscriptions"
+        ],
+        "description": "Only while new contracts are accepted. Clinic Admin starts a Stripe checkout for the authenticated clinic (local trial, canceled or incomplete_expired subscription), with a card trial when entitled or immediate charge otherwise. Also allowed with an expired local trial. Never cached.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubscriptionCheckoutRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubscriptionCheckoutResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body, expectedAmountCents or expectedTrialDays absent in live or unauthorized Staging e-mail"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Billing off or sales paused"
+          },
+          "409": {
+            "description": "Clinic not eligible, diverging expectedAmountCents, checkout in progress, payment in confirmation or review, or concurrent update, or trial conditions changed (code trial_changed)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubscriptionTrialChangedProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests"
+          },
+          "502": {
+            "description": "Invalid provider response or provider failure"
+          },
+          "504": {
+            "description": "Provider timeout"
           }
         },
         "security": [
@@ -260,6 +352,12 @@
         "responses": {
           "200": {
             "description": "OK"
+          },
+          "401": {
+            "description": "Invalid signature or mode"
+          },
+          "404": {
+            "description": "Billing off"
           }
         },
         "security": [],
@@ -1411,7 +1509,7 @@
     "/auth/clinic-access": {
       "get": {
         "operationId": "auth_clinic_access",
-        "description": "Staff access for the authenticated clinic. Expired local trials receive 403 subscription_required on protected CRM requests. Authentication remains available.",
+        "description": "Staff access for the authenticated clinic. Expired local trials receive 403 subscription_required on protected CRM requests. With subscription billing enabled, canceled, unpaid, incomplete_expired or paused Stripe links are also reported as blocked, with trialEndsAt and trialReminderDays null; blocked true with trialEndsAt null means a subscription restriction. Authentication remains available.",
         "responses": {
           "200": {
             "description": "Current access, never cached",
@@ -5156,10 +5254,24 @@
           ],
           "properties": {
             "enabled": {
-              "type": "boolean"
+              "type": "boolean",
+              "description": "New contracts are accepted."
             },
             "registrationByEmail": {
               "type": "boolean"
+            },
+            "mode": {
+              "type": "string",
+              "enum": [
+                "test",
+                "live"
+              ],
+              "description": "Enabled billing mode. Omitted when off; clients never infer it."
+            },
+            "trialDays": {
+              "type": "integer",
+              "format": "int32",
+              "description": "Generic public trial offer in days. Omitted when off, with sales paused or with no offer."
             }
           }
         },
@@ -5195,6 +5307,18 @@
                 "monthly",
                 "annual"
               ]
+            },
+            "expectedAmountCents": {
+              "type": "integer",
+              "format": "int32",
+              "nullable": true,
+              "description": "Amount in cents shown to the buyer. Required in live; a value different from the catalogue is rejected."
+            },
+            "expectedTrialDays": {
+              "type": "integer",
+              "format": "int32",
+              "nullable": true,
+              "description": "Trial days shown to the buyer, 0 for immediate charge. Required in live; a value different from the applied one returns 409 trial_changed."
             }
           }
         },
@@ -5261,7 +5385,9 @@
             "cycle",
             "currentPeriodEnd",
             "cancelAtPeriodEnd",
-            "portalAvailable"
+            "portalAvailable",
+            "checkoutAvailable",
+            "checkoutPending"
           ],
           "properties": {
             "status": {
@@ -5285,6 +5411,106 @@
             },
             "portalAvailable": {
               "type": "boolean"
+            },
+            "checkoutAvailable": {
+              "type": "boolean",
+              "description": "The Admin may start a checkout now, even if one is already open. False when off or while sales are paused."
+            },
+            "checkoutPending": {
+              "type": "boolean",
+              "description": "An open checkout with a session is awaiting payment or confirmation. Always false when off."
+            },
+            "mode": {
+              "type": "string",
+              "enum": [
+                "test",
+                "live"
+              ],
+              "description": "Enabled billing mode. Omitted when off; clients never infer it."
+            },
+            "trialDays": {
+              "type": "integer",
+              "format": "int32",
+              "description": "Trial days of this clinic. Present only with checkoutAvailable true."
+            },
+            "stripeTrial": {
+              "type": "boolean",
+              "description": "Present only when true: card trial running at Stripe. Never the local test."
+            }
+          }
+        },
+        "SubscriptionCheckoutRequest": {
+          "type": "object",
+          "required": [
+            "plan",
+            "cycle"
+          ],
+          "properties": {
+            "plan": {
+              "type": "string",
+              "enum": [
+                "essencial",
+                "profissional",
+                "clinica"
+              ]
+            },
+            "cycle": {
+              "type": "string",
+              "enum": [
+                "monthly",
+                "annual"
+              ]
+            },
+            "expectedAmountCents": {
+              "type": "integer",
+              "format": "int32",
+              "nullable": true,
+              "description": "Amount in cents shown to the buyer. Required in live; a value different from the catalogue is rejected."
+            },
+            "expectedTrialDays": {
+              "type": "integer",
+              "format": "int32",
+              "nullable": true,
+              "description": "Trial days shown to the buyer, 0 for immediate charge. Required in live; a value different from the applied one returns 409 trial_changed."
+            }
+          }
+        },
+        "SubscriptionCheckoutResponse": {
+          "type": "object",
+          "required": [
+            "checkoutUrl"
+          ],
+          "properties": {
+            "checkoutUrl": {
+              "type": "string"
+            }
+          }
+        },
+        "SubscriptionTrialChangedProblem": {
+          "type": "object",
+          "description": "code and trialDays are present only when the conflict is trial_changed.",
+          "required": [
+            "status",
+            "detail"
+          ],
+          "properties": {
+            "status": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "code": {
+              "type": "string",
+              "enum": [
+                "trial_changed"
+              ]
+            },
+            "trialDays": {
+              "type": "integer",
+              "format": "int32",
+              "description": "Trial days actually applied; 0 means the charge is immediate."
+            },
+            "detail": {
+              "type": "string"
             }
           }
         },
@@ -5714,7 +5940,7 @@
           "properties": {
             "id": { "type": "string", "format": "uuid" },
             "stage": { "type": "string" },
-            "recordedAt": { "type": "string", "format": "date-time", "description": "Recorded payment timestamp for pending rows (signup creation fallback), or subscription creation timestamp for registered rows." },
+            "recordedAt": { "type": "string", "format": "date-time", "description": "Recorded contract confirmation (payment or card trial start) timestamp for pending rows (signup creation fallback), or subscription creation timestamp for registered rows." },
             "plan": { "type": "string" },
             "cycle": { "type": "string" },
             "status": { "type": "string" },
@@ -5726,7 +5952,11 @@
             "signupCreatedAt": { "type": "string", "format": "date-time", "nullable": true, "description": "Stored signup creation timestamp for pending rows; null for registered rows." },
             "invitationSentAt": { "type": "string", "format": "date-time", "nullable": true, "description": "Last successful recorded invitation send for pending rows; does not guarantee email delivery. Null when absent or registered." },
             "trialManagement": { "$ref": "#/components/schemas/LocalTrialManagement" },
-            "invitationExpiresAt": { "type": "string", "format": "date-time", "nullable": true, "description": "Stored invitation expiration timestamp for pending rows; null when absent or registered." }
+            "invitationExpiresAt": { "type": "string", "format": "date-time", "nullable": true, "description": "Stored invitation expiration timestamp for pending rows; null when absent or registered." },
+            "stripeTrial": {
+              "type": "boolean",
+              "description": "Present only when true: card trial. Never the local test."
+            }
           }
         },
       "DeleteReceivableRequest": {
@@ -6576,12 +6806,13 @@
       },
       "ClinicAccessResponse": {
         "type": "object",
-        "required": ["blocked", "checkedAt"],
+        "required": ["blocked", "checkedAt", "canManageSubscription"],
         "properties": {
           "blocked": { "type": "boolean" },
           "checkedAt": { "type": "string", "format": "date-time" },
           "trialEndsAt": { "type": "string", "format": "date-time", "nullable": true },
-          "trialReminderDays": { "type": "integer", "format": "int32", "nullable": true, "description": "Days remaining during a local trial reminder window (7, 3 or 1). Null outside these windows." }
+          "trialReminderDays": { "type": "integer", "format": "int32", "nullable": true, "description": "Days remaining during a local trial reminder window (7, 3 or 1). Null outside these windows." },
+          "canManageSubscription": { "type": "boolean", "description": "True only for a blocked clinic Admin while the subscription sandbox is enabled." }
         }
       },
       "AuthResponse": {

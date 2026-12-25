@@ -17,7 +17,7 @@ $buildArtifacts = Join-Path $localDirectory "stripe-build-$ApiPort"
 $mailbox = Join-Path $localDirectory 'stripe-mailbox'
 $apiOrigin = "http://127.0.0.1:$ApiPort"
 $frontendOrigin = "http://127.0.0.1:$FrontendPort"
-$events = 'checkout.session.completed,checkout.session.expired,invoice.paid,invoice.payment_failed,customer.subscription.updated,customer.subscription.deleted'
+$events = 'checkout.session.completed,checkout.session.expired,invoice.paid,invoice.payment_failed,customer.subscription.updated,customer.subscription.deleted,customer.subscription.trial_will_end'
 $smtpNames = @('SUBSCRIPTION_SMTP_HOST', 'SUBSCRIPTION_SMTP_PORT', 'SUBSCRIPTION_SMTP_FROM', 'SUBSCRIPTION_SMTP_USERNAME', 'SUBSCRIPTION_SMTP_PASSWORD')
 $databaseNames = @('DATABASE_URL', 'ConnectionStrings__DefaultConnection', 'USE_INMEMORY_DATABASE', 'INMEMORY_DATABASE_NAME', 'PGPASSWORD', 'PGPASSFILE', 'PGUSER', 'PGHOST', 'PGPORT', 'PGDATABASE', 'PGSERVICE', 'PGSERVICEFILE')
 

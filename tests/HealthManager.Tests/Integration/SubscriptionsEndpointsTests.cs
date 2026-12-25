@@ -207,10 +207,11 @@ public sealed class SubscriptionsEndpointsTests
         });
         using var admin = await factory.CreateAuthenticatedClientAsync("admin@clinicaaurora.com", Password);
         (await admin.GetFromJsonAsync<CurrentSubscriptionResponse>("/subscriptions/current")).Should()
-            .Be(new CurrentSubscriptionResponse(local.Status, local.Plan, local.Cycle, local.CurrentPeriodEnd, true, false));
+            .Be(new CurrentSubscriptionResponse(local.Status, local.Plan, local.Cycle, local.CurrentPeriodEnd, true, false, true, Mode: "test", TrialDays: 7));
         var synced = await admin.PostAsync("/subscriptions/sync", null);
         synced.StatusCode.Should().Be(HttpStatusCode.OK);
-        (await synced.Content.ReadFromJsonAsync<CurrentSubscriptionResponse>())!.Status.Should().Be("none");
+        (await synced.Content.ReadFromJsonAsync<CurrentSubscriptionResponse>())!.Should()
+            .Be(new CurrentSubscriptionResponse(local.Status, local.Plan, local.Cycle, local.CurrentPeriodEnd, true, false, true, Mode: "test", TrialDays: 7));
         (await admin.PostAsync("/subscriptions/portal", null)).StatusCode.Should().Be(HttpStatusCode.NotFound);
         gateway.SubscriptionReads.Should().BeEmpty();
         gateway.PortalCustomer.Should().BeNull();
@@ -235,7 +236,7 @@ public sealed class SubscriptionsEndpointsTests
         {
             var response = await admin.PostAsync("/subscriptions/sync", null);
             response.StatusCode.Should().Be(HttpStatusCode.OK);
-            (await response.Content.ReadFromJsonAsync<CurrentSubscriptionResponse>())!.Should().Be(new CurrentSubscriptionResponse("none", null, null, null, false, false));
+            (await response.Content.ReadFromJsonAsync<CurrentSubscriptionResponse>())!.Should().Be(new CurrentSubscriptionResponse("none", null, null, null, false, false, Mode: "test"));
         }
         (await admin.PostAsync("/subscriptions/sync", null)).StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
         using var other = await factory.CreateAuthenticatedClientAsync("other-admin@example.com", Password);
@@ -281,7 +282,7 @@ public sealed class SubscriptionsEndpointsTests
         var response = await admin.PostAsync("/subscriptions/sync", null);
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         var synced = (await response.Content.ReadFromJsonAsync<CurrentSubscriptionResponse>())!;
-        synced.Should().Be(new CurrentSubscriptionResponse("active", "profissional", "annual", periodEnd, true, true));
+        synced.Should().Be(new CurrentSubscriptionResponse("active", "profissional", "annual", periodEnd, true, true, Mode: "test"));
         (await admin.GetFromJsonAsync<CurrentSubscriptionResponse>("/subscriptions/current"))!.Should().Be(synced);
         (await admin.GetAsync("/patients")).StatusCode.Should().Be(HttpStatusCode.OK);
         gateway.SubscriptionReads.Should().ContainSingle().Which.Should().Be("sub_test");
@@ -368,6 +369,128 @@ public sealed class SubscriptionsEndpointsTests
         finally { release.TrySetResult(active with { Status = "canceled" }); }
         (await sync).StatusCode.Should().Be(HttpStatusCode.Conflict);
         (await admin.GetFromJsonAsync<CurrentSubscriptionResponse>("/subscriptions/current"))!.Status.Should().Be("active");
+    }
+
+    [Theory]
+    [InlineData("canceled")]
+    [InlineData("unpaid")]
+    public async Task ClinicAccessReportsStripeRestrictionToAllStaffAndKeepsCurrentAvailable(string status)
+    {
+        await using var factory = new ApiTestFactory(subscriptionGateway: new FakeGateway(), invitationSender: new FakeSender());
+        await SeedSubscriptionAsync(factory, status);
+        await factory.WithDbContextAsync(async db =>
+        {
+            var seed = await db.Users.IgnoreQueryFilters().SingleAsync(x => x.Email == "admin@clinicaaurora.com");
+            db.Users.Add(new User { ClinicId = SeedClinic, Name = "Secretary", Email = "secretary@example.com", PasswordHash = seed.PasswordHash, Role = UserRole.Secretary });
+            await db.SaveChangesAsync();
+        });
+
+        foreach (var email in new[] { "admin@clinicaaurora.com", "henrique.lima@clinicaaurora.com", "secretary@example.com" })
+        {
+            using var staff = await factory.CreateAuthenticatedClientAsync(email, Password);
+            var access = (await staff.GetFromJsonAsync<ClinicAccessResponse>("/auth/clinic-access"))!;
+            access.Blocked.Should().BeTrue(email);
+            access.TrialEndsAt.Should().BeNull();
+            access.TrialReminderDays.Should().BeNull();
+        }
+
+        using var admin = await factory.CreateAuthenticatedClientAsync("admin@clinicaaurora.com", Password);
+        (await admin.GetFromJsonAsync<CurrentSubscriptionResponse>("/subscriptions/current"))!.Status.Should().Be(status);
+    }
+
+    [Theory]
+    [InlineData("active")]
+    [InlineData("past_due")]
+    public async Task ClinicAccessDoesNotBlockRegularStripeStatus(string status)
+    {
+        await using var factory = new ApiTestFactory(subscriptionGateway: new FakeGateway(), invitationSender: new FakeSender());
+        await SeedSubscriptionAsync(factory, status);
+        using var admin = await factory.CreateAuthenticatedClientAsync("admin@clinicaaurora.com", Password);
+        (await admin.GetFromJsonAsync<ClinicAccessResponse>("/auth/clinic-access"))!.Blocked.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ClinicAccessRestrictionDoesNotReachAnotherClinic()
+    {
+        await using var factory = new ApiTestFactory(subscriptionGateway: new FakeGateway(), invitationSender: new FakeSender());
+        await SeedOtherAdminAsync(factory);
+        await SeedSubscriptionAsync(factory, "canceled");
+        using var other = await factory.CreateAuthenticatedClientAsync("other-admin@example.com", Password);
+        other.DefaultRequestHeaders.Add("X-Clinic-Id", SeedClinic.ToString());
+        (await other.GetFromJsonAsync<ClinicAccessResponse>("/auth/clinic-access"))!.Blocked.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ClinicAccessDoesNotBlockWhenGatewayIsDisabled()
+    {
+        await using var factory = new ApiTestFactory();
+        await SeedSubscriptionAsync(factory, "canceled");
+        using var admin = await factory.CreateAuthenticatedClientAsync("admin@clinicaaurora.com", Password);
+        (await admin.GetFromJsonAsync<ClinicAccessResponse>("/auth/clinic-access"))!.Blocked.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ClinicAccessUnblocksAfterSyncToActive()
+    {
+        await using var factory = new ApiTestFactory(subscriptionGateway: new FakeGateway(), invitationSender: new FakeSender());
+        await SeedSubscriptionAsync(factory, "unpaid");
+        using var admin = await factory.CreateAuthenticatedClientAsync("admin@clinicaaurora.com", Password);
+        (await admin.GetFromJsonAsync<ClinicAccessResponse>("/auth/clinic-access"))!.Blocked.Should().BeTrue();
+        (await admin.PostAsync("/subscriptions/sync", null)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await admin.GetFromJsonAsync<ClinicAccessResponse>("/auth/clinic-access"))!.Blocked.Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData("network", HttpStatusCode.BadGateway)]
+    [InlineData("invalid", HttpStatusCode.BadGateway)]
+    [InlineData("timeout", HttpStatusCode.GatewayTimeout)]
+    [InlineData("canceled", HttpStatusCode.GatewayTimeout)]
+    public async Task PortalProviderFailureReturnsNeutralGatewayError(string scenario, HttpStatusCode expected)
+    {
+        var gateway = new FakeGateway
+        {
+            PortalOverride = (_, _) => Task.FromException<string>(scenario switch
+            {
+                "network" => new HttpRequestException("private-provider-detail"),
+                "invalid" => new InvalidOperationException("private-provider-detail"),
+                "timeout" => new TimeoutException("private-provider-detail"),
+                _ => new TaskCanceledException("private-provider-detail")
+            })
+        };
+        await using var factory = new ApiTestFactory(subscriptionGateway: gateway, invitationSender: new FakeSender());
+        await SeedSubscriptionAsync(factory, "unpaid");
+        using var admin = await factory.CreateAuthenticatedClientAsync("admin@clinicaaurora.com", Password);
+        var response = await admin.PostAsync("/subscriptions/portal", null);
+        response.StatusCode.Should().Be(expected);
+        (await response.Content.ReadAsStringAsync()).Should().NotContain("private-provider-detail");
+    }
+
+    [Fact]
+    public async Task PortalLimitsEachClinicIndependentlyFromSyncAndKeepsMissingLinkNotFound()
+    {
+        var gateway = new FakeGateway();
+        await using var factory = new ApiTestFactory(subscriptionGateway: gateway, invitationSender: new FakeSender());
+        await SeedOtherAdminAsync(factory);
+        await SeedSubscriptionAsync(factory, "unpaid");
+        using var admin = await factory.CreateAuthenticatedClientAsync("admin@clinicaaurora.com", Password);
+        for (var attempt = 0; attempt < 5; attempt++)
+            (await admin.PostAsync("/subscriptions/portal", null)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await admin.PostAsync("/subscriptions/portal", null)).StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
+        (await admin.PostAsync("/subscriptions/sync", null)).StatusCode.Should().Be(HttpStatusCode.OK);
+        using var other = await factory.CreateAuthenticatedClientAsync("other-admin@example.com", Password);
+        (await other.PostAsync("/subscriptions/portal", null)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task ProductionPortalIsNotFoundWithoutCallingGateway()
+    {
+        var gateway = new FakeGateway();
+        await using var factory = new ApiTestFactory(subscriptionGateway: gateway, invitationSender: new FakeSender());
+        await SeedSubscriptionAsync(factory, "unpaid");
+        using var admin = await factory.CreateAuthenticatedClientAsync("admin@clinicaaurora.com", Password);
+        factory.Services.GetRequiredService<IWebHostEnvironment>().EnvironmentName = "Production";
+        (await admin.PostAsync("/subscriptions/portal", null)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        gateway.PortalCustomer.Should().BeNull();
     }
 
     private static async Task SeedOtherAdminAsync(ApiTestFactory factory)
@@ -672,7 +795,7 @@ public sealed class SubscriptionsEndpointsTests
     {
         private readonly Channel<Mail> messages = Channel.CreateUnbounded<Mail>();
         public int FailuresRemaining { get; set; }
-        public Task SendAsync(string recipient, string plan, string cycle, string token, DateTimeOffset expiresAt, CancellationToken ct)
+        public Task SendAsync(string recipient, string plan, string cycle, string token, DateTimeOffset expiresAt, InvitationTrial? trial, CancellationToken ct)
         {
             if (FailuresRemaining > 0)
             {
@@ -715,7 +838,7 @@ public sealed class SubscriptionsEndpointsTests
         sender.AllowsRecipient(Email.ToUpperInvariant()).Should().BeTrue();
         const string other = "other@example.invalid";
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            sender.SendAsync(other, "essencial", "monthly", "fixture", DateTimeOffset.UtcNow.AddHours(1), default));
+            sender.SendAsync(other, "essencial", "monthly", "fixture", DateTimeOffset.UtcNow.AddHours(1), null, default));
         var gateway = new FakeGateway();
         await using var factory = new ApiTestFactory(subscriptionGateway: gateway, invitationSender: sender);
         using var client = factory.CreateClient();
@@ -747,7 +870,8 @@ public sealed class SubscriptionsEndpointsTests
         public string? PortalCustomer { get; private set; }
         public ConcurrentQueue<string> SubscriptionReads { get; } = new();
         public Func<string, CancellationToken, Task<SubscriptionState?>>? ReadOverride { get; set; }
-        public Task<string> CreateCheckoutAsync(Guid reference, string adminEmail, string plan, string cycle, DateTimeOffset expiresAt, CancellationToken ct)
+        public Func<string, CancellationToken, Task<string>>? PortalOverride { get; set; }
+        public Task<string> CreateCheckoutAsync(Guid reference, string adminEmail, string plan, string cycle, int trialDays, DateTimeOffset expiresAt, CancellationToken ct)
         {
             Reference = reference;
             References.Add(reference);
@@ -767,7 +891,10 @@ public sealed class SubscriptionsEndpointsTests
         public Task<string> CreatePortalAsync(string customerId, CancellationToken ct)
         {
             PortalCustomer = customerId;
-            return Task.FromResult("https://billing.stripe.test/session");
+            return PortalOverride?.Invoke(customerId, ct) ?? Task.FromResult("https://billing.stripe.test/session");
         }
+        public Task<ClinicCheckoutSession> CreateClinicCheckoutAsync(Guid reference, string? customerId, string? adminEmail, string plan, string cycle, int trialDays, DateTimeOffset expiresAt, CancellationToken ct) =>
+            throw new NotSupportedException();
+        public Task ExpireCheckoutAsync(string checkoutId, CancellationToken ct) => throw new NotSupportedException();
     }
 }

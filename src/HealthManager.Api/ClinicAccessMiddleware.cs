@@ -8,7 +8,7 @@ namespace HealthManager.Api;
 
 public sealed class ClinicAccessMiddleware(RequestDelegate next)
 {
-    public async Task InvokeAsync(HttpContext context, ClinicAccessService access)
+    public async Task InvokeAsync(HttpContext context, ClinicAccessService access, IWebHostEnvironment environment)
     {
         var endpoint = context.GetEndpoint();
         var user = context.User;
@@ -23,7 +23,9 @@ public sealed class ClinicAccessMiddleware(RequestDelegate next)
                 return;
             }
 
-            if ((await access.CheckAsync(clinicId, context.RequestAborted)).Blocked)
+            if ((await access.CheckAsync(clinicId, context.RequestAborted)).Blocked &&
+                !(endpoint.Metadata.GetMetadata<AllowDuringExpiredTrialAttribute>() is not null && user.IsInRole("Admin") &&
+                    SubscriptionBilling.Available(environment, context.RequestServices.GetRequiredService<SubscriptionService>())))
             {
                 context.Response.StatusCode = StatusCodes.Status403Forbidden;
                 context.Response.Headers.CacheControl = "no-store";

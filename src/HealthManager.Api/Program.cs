@@ -3,7 +3,9 @@ using HealthManager.Api;
 using HealthManager.Api.Hubs;
 using HealthManager.Application;
 using HealthManager.Infrastructure;
+using HealthManager.Infrastructure.Integrations;
 using Microsoft.AspNetCore.Diagnostics;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -29,7 +31,9 @@ builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddHealthChecks();
 var sandbox = builder.Environment.IsDevelopment() || builder.Environment.IsEnvironment("Testing") ||
     (builder.Environment.IsStaging() && builder.Configuration["STRIPE_SUBSCRIPTIONS_STAGING_ENABLED"] == "true");
-if (sandbox)
+var billing = StripeSubscriptionOptions.FromConfiguration(builder.Configuration, builder.Environment);
+var subscriptionFeatures = sandbox || billing.Mode == SubscriptionMode.Live;
+if (subscriptionFeatures)
 {
     builder.Services.AddHostedService<SubscriptionSignupCleanup>();
     builder.Services.AddHostedService<SubscriptionInvitationDelivery>();
@@ -52,6 +56,12 @@ builder.Services.AddRateLimiter(options =>
         context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromMinutes(15), QueueLimit = 0 }));
     options.AddPolicy("subscription-sync", context => RateLimitPartition.GetFixedWindowLimiter(
+        Guid.TryParse(context.User.FindFirst("clinic_id")?.Value, out var clinicId) ? clinicId.ToString("D") : "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    options.AddPolicy("subscription-checkout", context => RateLimitPartition.GetFixedWindowLimiter(
+        Guid.TryParse(context.User.FindFirst("clinic_id")?.Value, out var clinicId) ? clinicId.ToString("D") : "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    options.AddPolicy("subscription-portal", context => RateLimitPartition.GetFixedWindowLimiter(
         Guid.TryParse(context.User.FindFirst("clinic_id")?.Value, out var clinicId) ? clinicId.ToString("D") : "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
     options.AddPolicy("report-assistant", context => RateLimitPartition.GetFixedWindowLimiter(
@@ -77,7 +87,24 @@ builder.Services.AddCors(options =>
               .AllowAnyMethod()
               .AllowCredentials()));
 
+// Only X-Forwarded-For from the listed networks is honored. Empty keeps the connection address.
+var (trustedProxies, ignoredProxies) = TrustedProxies.Parse(builder.Configuration["FORWARDED_HEADERS_KNOWN_NETWORKS"]);
+
 var app = builder.Build();
+
+app.Logger.LogInformation("Subscription billing mode: {Mode}; new contracts accepted: {Sales}.", billing.Mode, billing.AcceptsNewContracts);
+if (billing.PendingVariables.Count > 0)
+    app.Logger.LogError("Subscription billing is off. Check these variables: {Variables}.", string.Join(", ", billing.PendingVariables));
+if (ignoredProxies > 0)
+    app.Logger.LogError("FORWARDED_HEADERS_KNOWN_NETWORKS has {Count} invalid or unrestricted entries, which were ignored.", ignoredProxies);
+if (trustedProxies.Count > 0)
+{
+    var forwarded = new ForwardedHeadersOptions { ForwardedHeaders = ForwardedHeaders.XForwardedFor, ForwardLimit = null };
+    forwarded.KnownProxies.Clear();
+    forwarded.KnownIPNetworks.Clear();
+    foreach (var network in trustedProxies) forwarded.KnownIPNetworks.Add(network);
+    app.UseForwardedHeaders(forwarded);
+}
 
 await app.Services.InitializeDatabaseAsync();
 
@@ -124,7 +151,7 @@ app.UseCors();
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseMiddleware<HealthManager.Api.ClinicAccessMiddleware>();
-if (sandbox)
+if (subscriptionFeatures)
     app.UseMiddleware<SubscriptionAccessMiddleware>();
 app.UseRateLimiter();
 app.MapControllers();

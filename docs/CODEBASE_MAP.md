@@ -329,21 +329,19 @@ The current processor marks events processed but does not dispatch them to exter
 
 ## Deployment Topology
 
+The automatic deploy publishes to a VPS, not to AWS. Pushing `master` or `main` publishes to production.
+
 ```mermaid
 graph LR
-    Internet --> CloudFront
-    CloudFront -->|HTTP origin| ALB
-    ALB --> ECS[ECS Fargate API]
-    ECS --> RDS[(RDS PostgreSQL 16)]
-    ECS --> S3[(Private versioned S3)]
-    Scheduler[EventBridge Scheduler] --> Lambda[Outbox Lambda]
-    Lambda --> RDS
-    CI[GitHub Actions OIDC] --> ECR
-    CI --> ECS
-    CI --> Lambda
+    CI[GitHub Actions] -->|tar over SSH| VPS
+    VPS --> K3s{K3s deployments api and worker?}
+    K3s -->|yes| Images[local images and rollout]
+    K3s -->|no| Compose[docker-compose.vps.yml]
 ```
 
-Terraform modules under `infra/modules/` own network, database, storage, and compute. CI builds/tests on `master`, `main`, `develop`, and PRs; only `master`/`main` pushes deploy. ECS runs the API only. Lambda uses `provided.al2023`; EventBridge invokes it every minute.
+The K3s manifests are not in this repository: environment variables and volumes there are changed manually by the owner. Compose publishes the API on port 8080 over HTTP and mounts documents from `/opt/healthmanager-data` and the subscription key ring from `/opt/healthmanager-keys`.
+
+The Terraform modules under `infra/modules/` describe an AWS topology (CloudFront, ALB, ECS Fargate, RDS, S3, outbox Lambda on `provided.al2023` with an EventBridge schedule) that no current workflow deploys. Whether that stack exists cannot be told from the code.
 
 ## Configuration
 

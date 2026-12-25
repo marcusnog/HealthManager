@@ -41,6 +41,15 @@ public sealed class SubscriptionSignupCleanup(IServiceScopeFactory scopes, ILogg
             {
                 logger.LogWarning(exception, "Could not close expired unpaid subscription signups.");
             }
+            try
+            {
+                await using var scope = scopes.CreateAsyncScope();
+                await scope.ServiceProvider.GetRequiredService<SubscriptionService>().ReconcileEndedTrialsAsync(stoppingToken);
+            }
+            catch (Exception) when (!stoppingToken.IsCancellationRequested)
+            {
+                logger.LogWarning("Could not reconcile ended trials; it will be retried.");
+            }
         }
         while (await timer.WaitForNextTickAsync(stoppingToken));
     }

@@ -19,6 +19,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ITenant
     public DbSet<TrialReminderDelivery> TrialReminderDeliveries => Set<TrialReminderDelivery>();
     public DbSet<TrialReminderWorkerAvailability> TrialReminderWorkerAvailabilities => Set<TrialReminderWorkerAvailability>();
     public DbSet<ClinicSubscription> ClinicSubscriptions => Set<ClinicSubscription>();
+    public DbSet<ClinicSubscriptionCheckout> ClinicSubscriptionCheckouts => Set<ClinicSubscriptionCheckout>();
     public DbSet<Clinic> Clinics => Set<Clinic>();
     public DbSet<User> Users => Set<User>();
     public DbSet<Patient> Patients => Set<Patient>();
@@ -133,6 +134,17 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ITenant
         subscription.Property(x => x.Plan).HasMaxLength(32);
         subscription.Property(x => x.Cycle).HasMaxLength(16);
         subscription.Property(x => x.Status).HasMaxLength(32);
+
+        var checkout = modelBuilder.Entity<ClinicSubscriptionCheckout>();
+        checkout.HasQueryFilter(x => x.DeletedAt == null && (BypassTenantFilter || x.ClinicId == TenantClinicId));
+        checkout.Property(x => x.ClinicId).IsRequired();
+        checkout.HasOne<Clinic>().WithMany().HasForeignKey(x => x.ClinicId).OnDelete(DeleteBehavior.Restrict);
+        checkout.HasIndex(x => x.ClinicId).IsUnique().HasFilter("\"ClosedAt\" IS NULL");
+        checkout.HasIndex(x => x.StripeCheckoutSessionId).IsUnique();
+        checkout.HasIndex(x => x.StripeSubscriptionId).IsUnique();
+        checkout.Property(x => x.Revision).IsConcurrencyToken();
+        checkout.Property(x => x.Plan).HasMaxLength(32);
+        checkout.Property(x => x.Cycle).HasMaxLength(16);
 
         modelBuilder.Entity<Clinic>().HasIndex(x => x.Slug).IsUnique();
         modelBuilder.Entity<User>().HasIndex(x => x.Email).IsUnique().HasFilter("\"DeletedAt\" IS NULL");

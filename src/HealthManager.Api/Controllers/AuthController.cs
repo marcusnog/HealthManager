@@ -12,12 +12,17 @@ public sealed class AuthController(AuthService authService) : ControllerBase
     [Authorize(Policy = "ClinicStaff")]
     [HttpGet("clinic-access")]
     public async Task<ActionResult<ClinicAccessResponse>> ClinicAccess(
-        [FromServices] ClinicAccessService access, CancellationToken ct)
+        [FromServices] ClinicAccessService access, [FromServices] SubscriptionService subscriptions,
+        [FromServices] IWebHostEnvironment environment, CancellationToken ct)
     {
         Response.Headers.CacheControl = "no-store";
         if (!Guid.TryParse(User.FindFirstValue("clinic_id"), out var clinicId))
             return Forbid();
-        return Ok(await access.CheckAsync(clinicId, ct));
+        var result = await access.CheckAsync(clinicId, ct);
+        // Reported here only: ClinicAccessService also guards /subscriptions, the Admin's way out of this restriction.
+        if (!result.Blocked && subscriptions.Enabled && await subscriptions.IsRestrictedAsync(clinicId, ct))
+            result = result with { Blocked = true, TrialEndsAt = null, TrialReminderDays = null };
+        return Ok(result with { CanManageSubscription = result.Blocked && User.IsInRole("Admin") && SubscriptionBilling.Available(environment, subscriptions) });
     }
 
     [AllowAnonymous]

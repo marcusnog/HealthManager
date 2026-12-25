@@ -3,7 +3,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HealthManager.Application;
 
-public sealed record ClinicAccessResponse(bool Blocked, DateTimeOffset CheckedAt, DateTimeOffset? TrialEndsAt, int? TrialReminderDays = null);
+public sealed record ClinicAccessResponse(bool Blocked, DateTimeOffset CheckedAt, DateTimeOffset? TrialEndsAt, int? TrialReminderDays = null, bool CanManageSubscription = false);
 
 public static class TrialReminderSchedule
 {
