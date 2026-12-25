@@ -526,7 +526,12 @@ public sealed class SubscriptionTrialTests
         var logs = new Logs();
         var factory = new ApiTestFactory(subscriptionGateway: gateway, invitationSender: sender, postgresConnectionString: postgres)
         {
-            ConfigureTestServices = services => services.AddSingleton<ILoggerProvider>(logs)
+            ConfigureTestServices = services =>
+            {
+                services.AddSingleton<ILoggerProvider>(logs);
+                // Its first run, at startup, would race with the tests that call the job themselves.
+                services.Remove(services.Single(x => x.ImplementationType == typeof(SubscriptionSignupCleanup)));
+            }
         };
         var anonymous = factory.CreateClient();
         if (mode == SubscriptionMode.Live) factory.Services.GetRequiredService<IWebHostEnvironment>().EnvironmentName = "Production";
