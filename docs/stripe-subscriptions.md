@@ -79,7 +79,7 @@ Sem `FORWARDED_HEADERS_KNOWN_NETWORKS`, o limite por IP enxerga o endereço do p
 3. A porta `8080` do Compose publica a API em HTTP. Fechar essa porta ao público (firewall) antes de ligar, pois ela contorna o site e permite forjar `X-Forwarded-For`.
 4. Um banco vazio em Production recebe os usuários de demonstração do seed, com senha conhecida. Confirmar que eles não existem ou que as senhas foram trocadas (consulta abaixo).
 5. Criar o diretório do chaveiro no servidor, manualmente: `install -d -o 1654 -g 1654 -m 700 /opt/healthmanager-keys`. O deploy não faz isso; se o Docker criar o diretório como root, a API permanece em `Off`. No Compose, o diretório aparece como `/var/lib/healthmanager-keys`, que é o valor de `SUBSCRIPTION_KEY_DIRECTORY`. As chaves não são cifradas em repouso: restrinja o acesso e inclua o diretório no backup.
-6. Backup do banco e do chaveiro, com restauração testada.
+6. Backup do banco, dos documentos e do chaveiro, com restauração testada. Ver [backup.md](backup.md).
 7. Conta Stripe ativada, preços finais e textos legais aprovados; SMTP com SPF e DKIM testado em provedores comuns.
 8. Homologar em Staging com chaves de teste: contratação nova, trial, recontratação, cancelamento, cartão recusado, 3DS, webhook perdido, reinício com convite pendente, renovação, `past_due`, `unpaid` e recuperação pelo portal (test clock).
 
@@ -111,6 +111,10 @@ Encerrar o teste com `trial_end=now` ou pelo painel devolve erro e desfaz a alte
 Os preços ficam em `SubscriptionCatalog.cs` e são iguais em teste e live. Definir o valor final antes da primeira venda: alterar depois impede a leitura das assinaturas antigas sem um catálogo `v2`.
 
 ### K3s
+
+**Estado em 25/12/2026:** o deployment já tem o diretório de chaves montado, a origem pública e o SMTP dos convites, que reaproveita o Secret dos avisos de fim de teste. O Secret `healthmanager-subscriptions` está referenciado como opcional e ainda não existe, por isso o modo é `Off`. Para ligar, o dono cria esse Secret com `STRIPE_SUBSCRIPTIONS_LIVE_ENABLED`, `STRIPE_LIVE_SECRET_KEY` e `STRIPE_LIVE_WEBHOOK_SECRET` e reinicia a API; `STRIPE_SUBSCRIPTIONS_SALES_ENABLED` só entra depois da conferência com vendas pausadas.
+
+O exemplo abaixo mostra a estrutura mínima.
 
 Os manifests não estão no repositório. Exemplo de patch para o deployment `api` (namespace `healthmanager`), com as variáveis em um Secret `healthmanager-subscriptions` criado pelo dono:
 
