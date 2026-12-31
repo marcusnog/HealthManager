@@ -203,6 +203,9 @@ public sealed class Receivable : TenantEntity
 
 public sealed class Payment : TenantEntity
 {
+    public decimal? CreditRemaining { get; set; }
+    public Guid? CreditSourcePaymentId { get; set; }
+    public decimal CreditApplied { get; set; }
     public Guid ReceivableId { get; set; }
     public decimal Amount { get; set; }
     public PaymentMethod PaymentMethod { get; set; }

@@ -1572,6 +1572,16 @@ namespace HealthManager.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<decimal>("CreditApplied")
+                        .HasColumnType("numeric");
+
+                    b.Property<decimal?>("CreditRemaining")
+                        .IsConcurrencyToken()
+                        .HasColumnType("numeric");
+
+                    b.Property<Guid?>("CreditSourcePaymentId")
+                        .HasColumnType("uuid");
+
                     b.Property<DateTimeOffset?>("DeletedAt")
                         .IsConcurrencyToken()
                         .HasColumnType("timestamp with time zone");
@@ -1612,6 +1622,8 @@ namespace HealthManager.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("CreditSourcePaymentId");
 
                     b.HasIndex("ReceivableId");
 
@@ -2608,6 +2620,11 @@ namespace HealthManager.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("HealthManager.Domain.Payment", b =>
                 {
+                    b.HasOne("HealthManager.Domain.Payment", null)
+                        .WithMany()
+                        .HasForeignKey("CreditSourcePaymentId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("HealthManager.Domain.Receivable", "Receivable")
                         .WithMany("Payments")
                         .HasForeignKey("ReceivableId")

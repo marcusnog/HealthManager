@@ -175,9 +175,12 @@ public sealed record ReceivableResponse(
     string? DoctorName = null);
 
 public sealed record PaymentQuery(int Page = 1, int PageSize = 20, Guid? ReceivableId = null, DateOnly? DateFrom = null, DateOnly? DateTo = null, string? DestinationBank = null);
-public sealed record CreatePaymentRequest([Required] Guid ReceivableId, [Range(0.01, double.MaxValue)] decimal Amount, [Required] PaymentMethod PaymentMethod, DateTimeOffset? PaidAt, [StringLength(100)] string? DestinationBank, FundsRecipient FundsRecipient = FundsRecipient.Clinic, string? Notes = null);
-public sealed record CreateManualReceivableRequest([Range(0.01, double.MaxValue)] decimal Amount, string? Description, DateTimeOffset? DueDate, [Required] PaymentMethod PaymentMethod, DateTimeOffset? PaidAt, [StringLength(100)] string? DestinationBank, FundsRecipient FundsRecipient = FundsRecipient.Clinic, string? Notes = null, Guid? PatientId = null);
-public sealed record PaymentResponse(Guid Id, Guid ReceivableId, decimal Amount, PaymentMethod PaymentMethod, DateTimeOffset PaidAt, PaymentStatus Status, string? PatientName = null, string? DestinationBank = null, FundsRecipient FundsRecipient = FundsRecipient.Clinic, decimal ClinicRevenueAmount = 0, decimal ProfessionalPayableAmount = 0);
+public sealed record CreatePaymentRequest([Required] Guid ReceivableId, [Range(0, double.MaxValue)] decimal Amount, [Required] PaymentMethod PaymentMethod, DateTimeOffset? PaidAt, [StringLength(100)] string? DestinationBank, FundsRecipient FundsRecipient = FundsRecipient.Clinic, string? Notes = null,
+    Guid? PatientId = null, [Range(0, double.MaxValue)] decimal CreditAmount = 0);
+public sealed record CreateManualReceivableRequest([Range(0.01, double.MaxValue)] decimal Amount, string? Description, DateTimeOffset? DueDate, [Required] PaymentMethod PaymentMethod, DateTimeOffset? PaidAt, [StringLength(100)] string? DestinationBank, FundsRecipient FundsRecipient = FundsRecipient.Clinic, string? Notes = null, Guid? PatientId = null,
+    bool GenerateCredit = false);
+public sealed record PaymentResponse(Guid Id, Guid ReceivableId, decimal Amount, PaymentMethod PaymentMethod, DateTimeOffset PaidAt, PaymentStatus Status, string? PatientName = null, string? DestinationBank = null, FundsRecipient FundsRecipient = FundsRecipient.Clinic, decimal ClinicRevenueAmount = 0, decimal ProfessionalPayableAmount = 0,
+    decimal CreditApplied = 0, decimal? CreditRemaining = null);
 
 public sealed record ExpenseQuery(int Page = 1, int PageSize = 20, Guid? CategoryId = null, string? Status = null, DateOnly? DateFrom = null, DateOnly? DateTo = null);
 public sealed record ExpenseRequest([Required][StringLength(300)] string Description, [Range(0.01, double.MaxValue)] decimal Amount, [Required] Guid CategoryId, PaymentMethod PaymentMethod, DateTimeOffset? PaidAt, ExpenseStatus? Status, string? Notes);
@@ -198,7 +201,8 @@ public sealed record PackageResponse(Guid Id, string Name, decimal Price, bool I
 
 public sealed record GrantApplicationBalanceRequest([Required] string Source, Guid? PackageId = null, Guid? ProductId = null, string? TreatmentClass = null);
 public sealed record SellInjectableRequest(Guid ProductId, [Required] DateOnly? DueDate, Guid SaleId,
-    [Range(0.01, double.MaxValue)] decimal ExpectedPrice, [Range(1, int.MaxValue)] int ExpectedApplicationCount);
+    [Range(0.01, double.MaxValue)] decimal ExpectedPrice, [Range(1, int.MaxValue)] int ExpectedApplicationCount,
+    [Range(1, int.MaxValue)] int Quantity = 1);
 public sealed record PatientApplicationBalanceResponse(Guid Id, Guid ProductId, string ProductName, string Source, Guid? PackageId, string? PackageName, int PurchasedUnits, int UsedUnits, int RemainingUnits);
 public sealed record PatientApplicationRequest([Required] Guid ProductId, [Range(1, int.MaxValue)] int Quantity = 1, DateTimeOffset? AppliedAt = null, Guid? DoctorId = null, string? Notes = null, Guid? BalanceId = null);
 public sealed record PatientApplicationResponse(Guid Id, Guid ProductId, string ProductName, int Quantity, DateTimeOffset AppliedAt, Guid? DoctorId, string? DoctorName, string? Notes);

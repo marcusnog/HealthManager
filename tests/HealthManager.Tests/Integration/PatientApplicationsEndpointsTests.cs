@@ -11,8 +11,10 @@ public sealed class PatientApplicationsEndpointsTests
 {
     private static readonly Guid PatientId = Guid.Parse("dddddddd-dddd-dddd-dddd-dddddddddddd");
 
-    [Fact]
-    public async Task InjectableSaleGrantsUnitsOnceAndCanBePaidLater()
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    public async Task InjectableSaleGrantsUnitsOnceAndCanBePaidLater(int quantity)
     {
         await using var factory = new ApiTestFactory();
         await factory.WithDbContextAsync(async db =>
@@ -36,7 +38,9 @@ public sealed class PatientApplicationsEndpointsTests
         createdProduct.StatusCode.Should().Be(HttpStatusCode.Created);
         var product = (await createdProduct.Content.ReadFromJsonAsync<ProductDto>())!;
         var path = $"/patients/{PatientId}/applications/injectable-sales";
-        var request = new HealthManager.Application.SellInjectableRequest(product.Id, new DateOnly(2027, 8, 20), Guid.NewGuid(), product.Price, product.ApplicationCount);
+        var request = new HealthManager.Application.SellInjectableRequest(product.Id, new DateOnly(2027, 8, 20), Guid.NewGuid(), product.Price, product.ApplicationCount, quantity);
+        (await secretary.PostAsJsonAsync(path, request with { Quantity = 0 })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await secretary.PostAsJsonAsync(path, request with { Quantity = int.MaxValue })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
 
         (await doctor.PostAsJsonAsync(path, request)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
         (await secretary.PostAsJsonAsync(path, request with { ExpectedPrice = 100m })).StatusCode.Should().Be(HttpStatusCode.Conflict);
@@ -45,6 +49,7 @@ public sealed class PatientApplicationsEndpointsTests
         attempts.Should().OnlyContain(x => x.StatusCode == HttpStatusCode.Created);
         var id = (await attempts[0].Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
         (await attempts[1].Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid().Should().Be(id);
+        (await secretary.PostAsJsonAsync(path, request with { Quantity = quantity + 1 })).StatusCode.Should().Be(HttpStatusCode.Conflict);
         (await secretary.PostAsJsonAsync(path, request with { DueDate = new DateOnly(2027, 8, 21) }))
             .StatusCode.Should().Be(HttpStatusCode.Conflict);
 
@@ -53,19 +58,19 @@ public sealed class PatientApplicationsEndpointsTests
             var receivable = await db.Receivables.SingleAsync(x => x.Id == id);
             receivable.PatientId.Should().Be(PatientId);
             receivable.AppointmentId.Should().BeNull();
-            receivable.OriginalAmount.Should().Be(120m);
+            receivable.OriginalAmount.Should().Be(120m * quantity);
             receivable.ReceivedAmount.Should().Be(0);
             receivable.Status.Should().Be(ReceivableStatus.Pending);
             receivable.DueDate.Should().Be(DateTimeOffset.Parse("2027-08-20T03:00:00Z"));
             (await db.Payments.CountAsync(x => x.ReceivableId == id)).Should().Be(0);
             var balance = await db.PatientProductBalances.SingleAsync(x => x.PatientId == PatientId && x.ProductId == product.Id);
-            balance.PurchasedUnits.Should().Be(3);
+            balance.PurchasedUnits.Should().Be(3 * quantity);
             balance.Source.Should().Be(ApplicationBalanceSource.Individual);
             var report = await db.ReportSourceRecords.IgnoreQueryFilters().SingleAsync(x => x.Id == id && x.Source == "vendas");
             using var fields = JsonDocument.Parse(report.ValuesJson);
             fields.RootElement.GetProperty("tipo").GetString().Should().Be("Injetavel");
-            fields.RootElement.GetProperty("unidades").GetString().Should().Be("3");
-            fields.RootElement.GetProperty("receita").GetString().Should().Be("120");
+            fields.RootElement.GetProperty("unidades").GetString().Should().Be((3 * quantity).ToString());
+            fields.RootElement.GetProperty("receita").GetString().Should().Be((120 * quantity).ToString());
             var item = await db.Products.SingleAsync(x => x.Id == product.Id);
             item.Price = 135m;
             item.ApplicationCount = 4;
@@ -77,13 +82,13 @@ public sealed class PatientApplicationsEndpointsTests
         var replay = await secretary.PostAsJsonAsync(path, request);
         replay.StatusCode.Should().Be(HttpStatusCode.Created);
         (await replay.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("receivedAmount").GetDecimal().Should().Be(40m);
-        (await secretary.PostAsJsonAsync("/financial/payments", new { receivableId = id, amount = 80m, paymentMethod = "Pix" }))
+        (await secretary.PostAsJsonAsync("/financial/payments", new { receivableId = id, amount = 120m * quantity - 40m, paymentMethod = "Pix" }))
             .StatusCode.Should().Be(HttpStatusCode.Created);
         await factory.WithDbContextAsync(async db =>
         {
             var receivable = await db.Receivables.SingleAsync(x => x.Id == id);
             receivable.Status.Should().Be(ReceivableStatus.Paid);
-            receivable.ReceivedAmount.Should().Be(120m);
+            receivable.ReceivedAmount.Should().Be(120m * quantity);
         });
     }
 

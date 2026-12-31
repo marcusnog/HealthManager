@@ -31,6 +31,11 @@ public sealed class FinancialController(
     public async Task<ActionResult<PagedResult<PaymentResponse>>> ListPayments([FromQuery] PaymentQuery query, CancellationToken cancellationToken)
         => Ok(await financialService.ListPaymentsAsync(query, cancellationToken));
 
+    [HttpGet("patients/{patientId:guid}/credit")]
+    [Authorize(Policy = "FinanceReceivablesManage")]
+    public async Task<ActionResult<decimal>> PatientCredit(Guid patientId, CancellationToken cancellationToken)
+        => Ok(await financialService.GetPatientCreditAsync(patientId, cancellationToken));
+
     [HttpPost("payments")]
     [Authorize(Policy = "FinanceReceivablesManage")]
     public async Task<ActionResult<PaymentResponse>> CreatePayment([FromBody] CreatePaymentRequest request, CancellationToken cancellationToken)

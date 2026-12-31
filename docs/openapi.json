@@ -2784,6 +2784,20 @@
         }
       }
     },
+    "/financial/patients/{patientId}/credit": {
+      "get": {
+        "operationId": "patient_credit",
+        "parameters": [
+          { "name": "patientId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Available patient credit in BRL",
+            "content": { "application/json": { "schema": { "type": "number", "format": "decimal" } } }
+          }
+        }
+      }
+    },
     "/financial/receivables/manual": {
       "post": {
         "operationId": "receivables_manual",
@@ -7723,7 +7737,8 @@
           "dueDate": { "type": "string", "format": "date" },
           "saleId": { "type": "string", "format": "uuid" },
           "expectedPrice": { "type": "number", "minimum": 0.01 },
-          "expectedApplicationCount": { "type": "integer", "format": "int32", "minimum": 1 }
+          "expectedApplicationCount": { "type": "integer", "format": "int32", "minimum": 1 },
+          "quantity": { "type": "integer", "format": "int32", "minimum": 1, "default": 1 }
         }
       },
       "ReceivableResponse": {
@@ -7800,6 +7815,8 @@
           "paymentMethod"
         ],
         "properties": {
+          "patientId": { "type": "string", "format": "uuid", "nullable": true },
+          "creditAmount": { "type": "number", "format": "decimal", "minimum": 0 },
           "receivableId": {
             "type": "string",
             "format": "uuid"
@@ -7840,6 +7857,7 @@
           "paymentMethod"
         ],
         "properties": {
+          "generateCredit": { "type": "boolean" },
           "amount": {
             "type": "number",
             "format": "decimal"
@@ -7884,6 +7902,8 @@
       "PaymentResponse": {
         "type": "object",
         "properties": {
+          "creditRemaining": { "type": "number", "format": "decimal", "nullable": true },
+          "creditApplied": { "type": "number", "format": "decimal" },
           "id": {
             "type": "string",
             "format": "uuid"

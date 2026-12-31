@@ -327,6 +327,9 @@ public sealed class PatientService(
             .FirstOrDefaultAsync(x => x.Id == patientId && x.ClinicId == clinicId && x.DeletedAt == null, cancellationToken)
             ?? throw new KeyNotFoundException("Paciente nao encontrado.");
 
+        if (await dbContext.Payments.AnyAsync(p => p.ClinicId == clinicId && p.CreditRemaining > 0 &&
+                p.Receivable!.PatientId == patientId, cancellationToken))
+            throw new InvalidOperationException("O paciente ainda possui crédito disponível.");
         if (await dbContext.Receivables.AnyAsync(x => x.ClinicId == clinicId && x.DeletedAt == null &&
                 x.Status != ReceivableStatus.Cancelled && x.OriginalAmount > x.ReceivedAmount &&
                 (x.PatientId == patientId || (x.Appointment != null && x.Appointment.PatientId == patientId)), cancellationToken))
@@ -1330,7 +1333,7 @@ public sealed class AppointmentService(
     private sealed record BusinessHoursWindow(string? Start, string? End);
 }
 
-public sealed class FinancialService(
+public sealed partial class FinancialService(
     IApplicationDbContext dbContext,
     ITenantProvider tenantProvider)
 {
@@ -1348,7 +1351,8 @@ public sealed class FinancialService(
         ReceivablePeriodTotals? periodTotals = null;
         if (query.Period.HasValue)
         {
-            var amounts = await receivablesQuery.Where(r => r.Status != ReceivableStatus.Cancelled)
+            var amounts = await receivablesQuery.Where(r => r.Status != ReceivableStatus.Cancelled &&
+                    !r.Payments.Any(p => p.CreditRemaining != null))
                 .GroupBy(r => r.ClinicId)
                 .Select(g => new { Billed = g.Sum(r => r.OriginalAmount), Outstanding = g.Sum(r => r.OriginalAmount - r.ReceivedAmount) })
                 .SingleOrDefaultAsync(cancellationToken);
@@ -1439,7 +1443,9 @@ public sealed class FinancialService(
                 x.DestinationBank,
                 x.FundsRecipient,
                 x.ClinicRevenueAmount,
-                x.ProfessionalPayableAmount))
+                x.ProfessionalPayableAmount,
+                x.CreditApplied,
+                x.CreditRemaining))
             .ToListAsync(cancellationToken);
 
         return new PagedResult<PaymentResponse>(items, query.Page, query.PageSize, total);
@@ -1448,6 +1454,8 @@ public sealed class FinancialService(
     public async Task<ReceivableResponse> CreateManualReceivableAsync(CreateManualReceivableRequest request, CancellationToken cancellationToken)
     {
         var clinicId = TenantGuard.RequireClinicId(tenantProvider);
+        if (request.GenerateCredit && (request.PatientId is null || request.Amount <= 0 || decimal.Round(request.Amount, 2) != request.Amount))
+            throw new InvalidOperationException("Informe o paciente e um valor válido para gerar crédito.");
 
         var patient = request.PatientId.HasValue
             ? await dbContext.Patients.FirstOrDefaultAsync(x => x.Id == request.PatientId.Value && x.ClinicId == clinicId && x.DeletedAt == null, cancellationToken)
@@ -1463,7 +1471,7 @@ public sealed class FinancialService(
             ReceivedAmount = request.Amount,
             Status = ReceivableStatus.Paid,
             DueDate = request.DueDate ?? DateTimeOffset.UtcNow,
-            Description = request.Description
+            Description = request.GenerateCredit ? "Crédito antecipado do paciente" : request.Description
         };
 
         dbContext.Receivables.Add(receivable);
@@ -1479,7 +1487,12 @@ public sealed class FinancialService(
             FundsRecipient = request.PaymentMethod is PaymentMethod.CreditCard or PaymentMethod.DebitCard ? FundsRecipient.Owner : request.FundsRecipient,
             Notes = request.Notes
         };
-        ApplySplit(payment, receivable);
+        if (request.GenerateCredit)
+        {
+            payment.CreditRemaining = payment.Amount;
+            AuditCredit(payment, "patient-credit.created");
+        }
+        else ApplySplit(payment, receivable);
 
         dbContext.Payments.Add(payment);
         await dbContext.SaveChangesAsync(cancellationToken);
@@ -1504,15 +1517,29 @@ public sealed class FinancialService(
         if (receivable.Status == ReceivableStatus.Cancelled)
             throw new InvalidOperationException("Nao e possivel pagar uma conta a receber cancelada.");
 
-        var newReceivedAmount = receivable.ReceivedAmount + request.Amount;
-        if (newReceivedAmount > receivable.OriginalAmount)
+        if (request.Amount < 0 || request.CreditAmount < 0 || (request.Amount == 0 && request.CreditAmount == 0) ||
+            decimal.Round(request.CreditAmount, 2) != request.CreditAmount || decimal.Round(request.Amount, 2) != request.Amount)
+            throw new InvalidOperationException("Informe um valor válido para o pagamento.");
+        var outstanding = receivable.OriginalAmount - receivable.ReceivedAmount;
+        if (request.Amount > outstanding || request.CreditAmount > outstanding - request.Amount)
         {
             throw new InvalidOperationException("Pagamento excede o saldo em aberto.");
         }
 
+        Payment? applied = null;
+        if (request.CreditAmount > 0)
+            applied = await ApplyCreditAsync(receivable, request, cancellationToken);
+
+        var newReceivedAmount = receivable.ReceivedAmount + request.Amount + request.CreditAmount;
         receivable.ReceivedAmount = newReceivedAmount;
         receivable.Status = newReceivedAmount == receivable.OriginalAmount ? ReceivableStatus.Paid : ReceivableStatus.Partial;
         receivable.UpdatedAt = DateTimeOffset.UtcNow;
+
+        if (request.Amount == 0)
+        {
+            await dbContext.SaveChangesAsync(cancellationToken);
+            return PaymentResult(applied!);
+        }
 
         var payment = new Payment
         {
@@ -1530,8 +1557,13 @@ public sealed class FinancialService(
         dbContext.Payments.Add(payment);
         await dbContext.SaveChangesAsync(cancellationToken);
 
-        return new PaymentResponse(payment.Id, payment.ReceivableId, payment.Amount, payment.PaymentMethod, payment.PaidAt, payment.Status, DestinationBank: payment.DestinationBank, FundsRecipient: payment.FundsRecipient, ClinicRevenueAmount: payment.ClinicRevenueAmount, ProfessionalPayableAmount: payment.ProfessionalPayableAmount);
+        return PaymentResult(payment);
     }
+
+    private static PaymentResponse PaymentResult(Payment payment) =>
+        new(payment.Id, payment.ReceivableId, payment.Amount, payment.PaymentMethod, payment.PaidAt, payment.Status,
+            DestinationBank: payment.DestinationBank, FundsRecipient: payment.FundsRecipient, ClinicRevenueAmount: payment.ClinicRevenueAmount,
+            ProfessionalPayableAmount: payment.ProfessionalPayableAmount, CreditApplied: payment.CreditApplied, CreditRemaining: payment.CreditRemaining);
 
     public async Task DeleteReceivableAsync(Guid id, string adminPassword, IPasswordHasher passwordHasher, CancellationToken cancellationToken)
     {
@@ -1542,6 +1574,8 @@ public sealed class FinancialService(
         var receivable = await dbContext.Receivables.FirstOrDefaultAsync(x => x.Id == id && x.ClinicId == clinicId && x.DeletedAt == null, cancellationToken)
             ?? throw new KeyNotFoundException("Conta a receber não encontrada.");
         var payments = await dbContext.Payments.Where(x => x.ClinicId == clinicId && x.ReceivableId == id && x.DeletedAt == null).ToListAsync(cancellationToken);
+        if (payments.Any(x => x.CreditApplied > 0 || x.CreditRemaining < x.Amount))
+            throw new InvalidOperationException("Desfaça os abatimentos de crédito antes de excluir a conta.");
         if (payments.Any(x => x.ProfessionalPaidAt != null || x.OwnerSettledAt != null))
             throw new InvalidOperationException("Não é possível excluir uma conta com repasse ou acerto realizado.");
         if (await dbContext.PaymentIntents.AnyAsync(x => x.ClinicId == clinicId && x.ReceivableId == id && (x.Status == PaymentIntentStatus.Created || x.Status == PaymentIntentStatus.Processing), cancellationToken))
@@ -1566,12 +1600,20 @@ public sealed class FinancialService(
         var receivable = await dbContext.Receivables
             .FirstOrDefaultAsync(x => x.Id == payment.ReceivableId && x.ClinicId == clinicId && x.DeletedAt == null, cancellationToken)
             ?? throw new KeyNotFoundException("Conta a receber nao encontrada.");
-        if (receivable.ReceivedAmount < payment.Amount)
+        if (payment.CreditRemaining < payment.Amount)
+            throw new InvalidOperationException("Não é possível excluir um crédito já utilizado.");
+        if (receivable.ReceivedAmount < payment.Amount + payment.CreditApplied)
             throw new InvalidOperationException("Saldo recebido inconsistente. Revise os pagamentos antes de excluir.");
 
+        if (payment.CreditSourcePaymentId is Guid sourceId)
+        {
+            var source = await dbContext.Payments.SingleAsync(x => x.Id == sourceId && x.ClinicId == clinicId, cancellationToken);
+            source.CreditRemaining += payment.CreditApplied;
+            AuditCredit(payment, "patient-credit.restored");
+        }
         var now = DateTimeOffset.UtcNow;
         payment.DeletedAt = payment.UpdatedAt = now;
-        receivable.ReceivedAmount -= payment.Amount;
+        receivable.ReceivedAmount -= payment.Amount + payment.CreditApplied;
         if (receivable.Status != ReceivableStatus.Cancelled)
             receivable.Status = receivable.ReceivedAmount >= receivable.OriginalAmount ? ReceivableStatus.Paid
                 : receivable.ReceivedAmount > 0 ? ReceivableStatus.Partial : ReceivableStatus.Pending;
@@ -1587,8 +1629,9 @@ public sealed class FinancialService(
 
     internal static void ApplySplit(Payment payment, Receivable receivable)
     {
-        payment.ClinicRevenueAmount = Math.Round(payment.Amount * receivable.ClinicSharePercentage / 100m, 2, MidpointRounding.AwayFromZero);
-        payment.ProfessionalPayableAmount = payment.Amount - payment.ClinicRevenueAmount;
+        var value = payment.Amount + payment.CreditApplied;
+        payment.ClinicRevenueAmount = Math.Round(value * receivable.ClinicSharePercentage / 100m, 2, MidpointRounding.AwayFromZero);
+        payment.ProfessionalPayableAmount = value - payment.ClinicRevenueAmount;
     }
 
     public async Task<IReadOnlyList<ProfessionalSettlementResponse>> ListProfessionalSettlementsAsync(CancellationToken cancellationToken)
@@ -2682,6 +2725,9 @@ public sealed class PatientApplicationService(IApplicationDbContext dbContext, I
         var receivableId = StableId($"injectable-sale:{clinicId:D}:{request.SaleId:D}");
         var terms = FormattableString.Invariant(
             $"{receivableId:D}:{patientId:D}:{request.ProductId:D}:{dueDate:yyyy-MM-dd}:{request.ExpectedPrice:G29}:{request.ExpectedApplicationCount}");
+        // Preserve the original fingerprint for single-unit sales made before quantity existed.
+        if (request.Quantity != 1)
+            terms += FormattableString.Invariant($":{request.Quantity}");
         var reference = "injectable-sale:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(terms)));
 
         await ApplicationGate.WaitAsync(ct);
@@ -2697,18 +2743,21 @@ public sealed class PatientApplicationService(IApplicationDbContext dbContext, I
             var product = await RequireActiveProduct(clinicId, request.ProductId, ct);
             if (product.Price != request.ExpectedPrice || product.ApplicationCount != request.ExpectedApplicationCount)
                 throw new DbUpdateConcurrencyException("O preço ou a quantidade de aplicações mudou. Confira o catálogo antes de confirmar a venda.");
+            if (request.Quantity < 1 || (long)product.ApplicationCount * request.Quantity > int.MaxValue ||
+                product.Price > decimal.MaxValue / request.Quantity)
+                throw new InvalidOperationException("Quantidade inválida para esta venda.");
             var timezone = await dbContext.Clinics.Where(x => x.Id == clinicId).Select(x => x.Timezone).FirstAsync(ct);
             var receivable = new Receivable
             {
                 Id = receivableId,
                 ClinicId = clinicId,
                 PatientId = patientId,
-                OriginalAmount = product.Price,
+                OriginalAmount = product.Price * request.Quantity,
                 DueDate = ReportDates.Utc(dueDate, TimeOnly.MinValue, AppHelpers.ResolveTimeZone(timezone)),
-                Description = $"Injetável: {product.Name}"
+                Description = request.Quantity == 1 ? $"Injetável: {product.Name}" : $"Injetável: {request.Quantity} × {product.Name}"
             };
 
-            await StageIndividualGrantAsync(clinicId, patientId, product, "Injetavel", ct, receivableId, reference);
+            await StageIndividualGrantAsync(clinicId, patientId, product, "Injetavel", ct, receivableId, reference, request.Quantity);
             dbContext.Receivables.Add(receivable);
             try
             {
@@ -2761,11 +2810,12 @@ public sealed class PatientApplicationService(IApplicationDbContext dbContext, I
         ?? throw new KeyNotFoundException("Produto não encontrado.");
 
     private async Task StageIndividualGrantAsync(Guid clinicId, Guid patientId, Product product, string treatmentClass,
-        CancellationToken ct, Guid? saleRecordId = null, string? saleReference = null)
+        CancellationToken ct, Guid? saleRecordId = null, string? saleReference = null, int quantity = 1)
     {
+        var units = product.ApplicationCount * quantity;
         await ReportSourcesService.RecordSaleAsync(dbContext, tenantProvider, clinicId, patientId, treatmentClass,
-            product.Name, product.ApplicationCount, product.Price, ct, saleRecordId, saleReference);
-        await GrantUnits(clinicId, patientId, product.Id, ApplicationBalanceSource.Individual, null, product.ApplicationCount, ct);
+            product.Name, units, product.Price * quantity, ct, saleRecordId, saleReference);
+        await GrantUnits(clinicId, patientId, product.Id, ApplicationBalanceSource.Individual, null, units, ct);
     }
 
     public async Task<IReadOnlyList<PatientApplicationBalanceResponse>> ListBalancesAsync(Guid patientId, CancellationToken ct)
@@ -2890,6 +2940,8 @@ public sealed class PatientApplicationService(IApplicationDbContext dbContext, I
         }
         else
         {
+            if (balance.PurchasedUnits > int.MaxValue - units)
+                throw new InvalidOperationException("A quantidade excede o limite de aplicações do paciente.");
             balance.PurchasedUnits += units;
         }
     }

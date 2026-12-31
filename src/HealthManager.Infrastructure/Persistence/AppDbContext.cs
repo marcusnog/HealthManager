@@ -87,6 +87,9 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ITenant
         modelBuilder.Entity<Receivable>().Property(x => x.OriginalAmount).IsConcurrencyToken();
         modelBuilder.Entity<Receivable>().Property(x => x.Status).IsConcurrencyToken();
         modelBuilder.Entity<Payment>().Property(x => x.DeletedAt).IsConcurrencyToken();
+        modelBuilder.Entity<Payment>().Property(x => x.CreditRemaining).IsConcurrencyToken();
+        modelBuilder.Entity<Payment>().HasOne<Payment>().WithMany()
+            .HasForeignKey(x => x.CreditSourcePaymentId).OnDelete(DeleteBehavior.Restrict);
         modelBuilder.Entity<Payment>().Property(x => x.ProfessionalPaidAt).IsConcurrencyToken();
         modelBuilder.Entity<Payment>().Property(x => x.OwnerSettledAt).IsConcurrencyToken();
         modelBuilder.Entity<ClinicalCatalogItem>().HasIndex(x => new { x.ClinicId, x.Kind, x.OwnerUserId });

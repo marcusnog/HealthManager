@@ -61,8 +61,9 @@ Financial:
   POST /financial/receivables/{id}/delete: "{ adminPassword } -> 204 (soft delete receivable and payments, audit; reject settled payments or active checkout; 429 after five attempts per clinic per 15 minutes per API instance) [FinanceReceivablesManage]"
   GET /financial/receivables: "?page,pageSize,status,dateFrom,dateTo,patientName,period -> paged receivables with appointment details. Optional period CurrentMonth or Custom adds periodTotals { dateFrom, dateTo, billed, received, outstanding, receivedFromDueAccounts, professionalPayoutOutstanding }; CurrentMonth resolves dates in clinic timezone. Doctors see their own accounts. [FinanceReceivablesView]"
   GET /financial/payments: "?page,pageSize,receivableId,dateFrom,dateTo,destinationBank -> PagedResult<PaymentResponse> (doctors: payments of own receivables) [FinanceReceivablesView]"
-  POST /financial/payments: "{ receivableId, amount, paymentMethod, paidAt?, destinationBank?, fundsRecipient?, notes? } -> 201 PaymentResponse [FinanceReceivablesManage]"
-  POST /financial/receivables/manual: "{ patientId?, description?, amount, dueDate?, paymentMethod, paidAt?, destinationBank?, fundsRecipient?, notes? } -> 201 ReceivableResponse (patient link, no appointment) [FinanceReceivablesManage]"
+  GET /financial/patients/{patientId}/credit: "-> decimal available patient credit [FinanceReceivablesManage]"
+  POST /financial/payments: "{ receivableId, amount, paymentMethod, paidAt?, destinationBank?, fundsRecipient?, notes?, patientId?, creditAmount? } -> 201 PaymentResponse. Positive creditAmount requires patientId and permits zero new money. PaymentResponse includes creditApplied and creditRemaining. [FinanceReceivablesManage]"
+  POST /financial/receivables/manual: "{ patientId?, description?, amount, dueDate?, paymentMethod, paidAt?, destinationBank?, fundsRecipient?, notes?, generateCredit?: false } -> 201 ReceivableResponse (patient link, no appointment; patient required to generate credit) [FinanceReceivablesManage]"
 
   # Custom wrappers (not in openapi.json, available via src/services/api.ts):
   GET /financial/expenses: "?page,pageSize,categoryId,status,dateFrom,dateTo -> PagedResult<ExpenseResponse> [FinancePayablesView]"
@@ -94,7 +95,7 @@ Packages:
 
 PatientApplications:
   GET /patients/{id}/applications/balance: "-> PatientApplicationBalanceResponse[] { product, source, package?, purchased, used, remaining } [ClinicStaff]"
-  POST /patients/{id}/applications/injectable-sales: "{ productId: UUID, dueDate: YYYY-MM-DD, saleId: UUID, expectedPrice: decimal, expectedApplicationCount: int } -> 201 ReceivableResponse (idempotent for the same sale and request; 409 for reused identifiers with changed inputs or stale price/application count) [ClinicAdminOrSecretary + FinanceReceivablesManage + produtos-pacotes screen]"
+  POST /patients/{id}/applications/injectable-sales: "{ productId: UUID, dueDate: YYYY-MM-DD, saleId: UUID, expectedPrice: decimal, expectedApplicationCount: int, quantity?: positive integer = 1 } -> 201 ReceivableResponse (idempotent for the same sale and request; 409 for reused identifiers with changed inputs or stale price/application count) [ClinicAdminOrSecretary + FinanceReceivablesManage + produtos-pacotes screen]"
   POST /patients/{id}/applications/balance: "{ source: package|individual, packageId?, productId? } -> 201 PatientApplicationBalanceResponse[] (grants purchased units) [ClinicAdminOrSecretary]" # Optional treatmentClass: Injetavel (individual) or Protocolo (package).
   GET /patients/{id}/applications: "-> PatientApplicationResponse[] (sessions, newest first) [ClinicStaff]"
   POST /patients/{id}/applications: "{ productId, quantity?, appliedAt?, doctorId?, notes?, balanceId? } -> 201 PatientApplicationResponse (consumes balance) [DoctorOnly]"

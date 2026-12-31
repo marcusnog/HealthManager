@@ -123,7 +123,7 @@
   appointmentId: Guid? (FK Appointment, nullable for standalone receivables)
   patientId: Guid? (FK Patient; patient associated with a standalone receivable, same clinic)
   originalAmount: decimal (optimistic concurrency token)
-  receivedAmount: decimal (sum of active payments; optimistic concurrency token)
+  receivedAmount: decimal (sum of active payments including applied credits; optimistic concurrency token)
   status: ReceivableStatus (Pending|Partial|Paid|Cancelled; optimistic concurrency token)
   dueDate: DateTimeOffset (UTC)
   description: string?
@@ -138,7 +138,10 @@
   id: Guid (auto)
   clinicId: Guid
   receivableId: Guid (FK Receivable)
-  amount: decimal
+  amount: decimal (cash received, zero for internal credit applications)
+  creditRemaining: decimal? (only on an advance payment, 0..amount, optimistic concurrency token)
+  creditSourcePaymentId: Guid? (FK Payment, source of an internal credit application)
+  creditApplied: decimal (positive only for an internal credit application, otherwise zero)
   paymentMethod: PaymentMethod (Cash|Pix|CreditCard|DebitCard|Insurance)
   status: PaymentStatus (Paid|Refunded)
   paidAt: DateTimeOffset (UTC)

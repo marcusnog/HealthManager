@@ -29,7 +29,7 @@ internal static class PatientCareReport
             var titles = await query.Where(x => x.Contract != null && x.Contract.Date <= to && x.Receivable != null &&
                     x.Receivable.Status != ReceivableStatus.Cancelled && x.Receivable.DueDate >= end)
                 .Select(x => new { x.Id, x.Date, Contract = x.Contract!, x.Receivable!.DueDate, x.Receivable.OriginalAmount,
-                    Paid = x.Receivable.Payments.Where(p => p.Status == PaymentStatus.Paid && p.PaidAt < end).Sum(p => p.Amount) }).ToListAsync(ct);
+                    Paid = x.Receivable.Payments.Where(p => p.Status == PaymentStatus.Paid && p.PaidAt < end).Sum(p => p.Amount + p.CreditApplied) }).ToListAsync(ct);
             return titles.Where(x => x.OriginalAmount > x.Paid).Select(x => new SourceLine(x.Date, new() {
                 ["programa"] = PatientCareService.ContractLabel(x.Contract),
                 ["vencimento"] = Iso(PatientCareService.Local(x.DueDate, zone)),
